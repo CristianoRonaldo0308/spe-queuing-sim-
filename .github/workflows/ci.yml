@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install pytest ruff
+      - name: Lint
+        run: ruff check .
+      - name: Tests
+        run: python -m pytest
+      - name: Instructor samples still run
+        run: |
+          python -m apps.synchronous_sequential_app
+          python -m apps.distributed_sequential_app
+          python -m scenarios.coroutine_network_sim
+      - name: Smoke examples
+        run: |
+          python -m examples.trace_dd1
+          python -m examples.mm1_smoke --end 5000

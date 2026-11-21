@@ -1,0 +1,1608 @@
+diff --git a/Makefile b/Makefile
+index bf5cdc5..44550d0 100644
+--- a/Makefile
++++ b/Makefile
+@@ -11,13 +11,13 @@
+ PYTHON ?= python3
+ PIP ?= $(PYTHON) -m pip
+ 
+-.PHONY: install test test-verbose scenario-coroutine app-distributed app-synchronous run-apps clean help
++.PHONY: install test test-verbose lint scenario-coroutine app-distributed app-synchronous run-apps mm1 trace bench clean help
+ 
+ # Default target
+ help:
+ 	@echo "BkSys - BkiTevSim Simulation Framework"
+ 	@echo ""
+-	@cho "Usage: make <target>"
++	@echo "Usage: make <target>"
+ 	@echo ""
+ 	@echo "  samples            - Run all sample apps"
+ 	@echo "  scenario-coroutine - Run coroutine network simulation scenario"
+@@ -25,6 +25,14 @@ help:
+ 	@echo "  app-synchronous    - Run simple synchronous app (no asyncio)"
+ 	@echo "  run-apps           - Run a specific app (EXAMPLE=module_name)"
+ 	@echo "  clean              - Clean build artifacts"
++	@echo ""
++	@echo "  [SPE project]"
++	@echo "  install            - pip install dev tools (pytest, ruff)"
++	@echo "  test               - Run the test suite"
++	@echo "  lint               - Run ruff"
++	@echo "  mm1                - M/M/1 smoke test vs. theory"
++	@echo "  trace              - D/D/1 trace vs. hand calculation (writes trace_dd1.csv)"
++	@echo "  bench              - LadderQueue vs heap benchmark"
+ 
+ 
+ # Run samples
+@@ -56,9 +64,31 @@ run-apps:
+ 	$(PYTHON) -m $(EXAMPLE)
+ 
+ 
++# [SPE-Dev1] Project targets
++install:
++	$(PIP) install pytest ruff
++
++test:
++	$(PYTHON) -m pytest
++
++test-verbose:
++	$(PYTHON) -m pytest -v
++
++lint:
++	ruff check .
++
++mm1:
++	$(PYTHON) -m examples.mm1_smoke
++
++trace:
++	$(PYTHON) -m examples.trace_dd1
++
++bench:
++	$(PYTHON) -m benchmarks.bench_queue
++
+ # Clean build artifacts
+ clean:
+-	rm -rf .pytest_cache/
++	rm -rf .pytest_cache/ .ruff_cache/
+ 	rm -rf __pycache__/
+ 	find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
+ 	find . -name "*.pyc" -delete 2>/dev/null || true
+diff --git a/bkitevsim/core/errors.py b/bkitevsim/core/errors.py
+new file mode 100644
+index 0000000..4e4c7e2
+--- /dev/null
++++ b/bkitevsim/core/errors.py
+@@ -0,0 +1,10 @@
++# [SPE-Dev1] Added for the course project – see docs/CORE_CHANGES.md.
++"""Exceptions raised by the simulation core."""
++
++
++class CausalityError(RuntimeError):
++    """An event would be processed (or was scheduled) before the current simulation time (FR-13)."""
++
++
++class UnknownReceiverError(KeyError):
++    """An event was addressed to an LP that is not registered with the dispatcher."""
+diff --git a/bkitevsim/core/event.py b/bkitevsim/core/event.py
+index 0d35057..f2daa02 100644
+--- a/bkitevsim/core/event.py
++++ b/bkitevsim/core/event.py
+@@ -33,6 +33,9 @@ class Event:
+         event_type: Type/category of the event.
+         payload: Optional data payload associated with the event.
+         event_id: Unique identifier for this event.
++        priority: Tie-break when timestamps are equal; smaller value is processed
++            first (default 0). [SPE-Dev1] Added for FR-01/FR-02; keyword-only in
++            practice, so existing positional calls are unchanged.
+     """
+     timestamp: float
+     sender_id: int
+@@ -40,13 +43,16 @@ class Event:
+     event_type: str
+     payload: Any = field(default=None, compare=False)
+     event_id: str = field(default_factory=lambda: str(uuid.uuid4()), compare=False)
+-    
++    priority: int = field(default=0, compare=False)
++
+     def __post_init__(self):
+         """Validate event after initialization.
+-        
++
+         Raises:
+-            ValueError: If timestamp is negative or LP IDs are negative.
++            ValueError: If timestamp is negative/NaN or LP IDs are negative.
+         """
++        if self.timestamp != self.timestamp:  # [SPE-Dev1] NaN would break ordering
++            raise ValueError("Event timestamp cannot be NaN")
+         if self.timestamp < 0:
+             raise ValueError("Event timestamp cannot be negative")
+         if self.sender_id < 0 or self.receiver_id < 0:
+@@ -59,7 +65,7 @@ class Event:
+ 
+ # Convenience function for creating events
+ def create_event(timestamp: float, sender_id: int, receiver_id: int,
+-                 event_type: str, payload: Any = None) -> Event:
++                 event_type: str, payload: Any = None, priority: int = 0) -> Event:
+     """Factory function to create a new event.
+     
+     Args:
+@@ -72,4 +78,4 @@ def create_event(timestamp: float, sender_id: int, receiver_id: int,
+     Returns:
+         A new Event instance.
+     """
+-    return Event(timestamp, sender_id, receiver_id, event_type, payload)
+\ No newline at end of file
++    return Event(timestamp, sender_id, receiver_id, event_type, payload, priority=priority)
+\ No newline at end of file
+diff --git a/bkitevsim/core/logical_coProcess.py b/bkitevsim/core/logical_coProcess.py
+index af1a924..f541318 100644
+--- a/bkitevsim/core/logical_coProcess.py
++++ b/bkitevsim/core/logical_coProcess.py
+@@ -7,6 +7,8 @@
+ #
+ # Coroutine Logical Process module for BkitTEvSim Simulation Framework
+ #
++# [SPE-Dev1] Modified for the course project – see docs/CORE_CHANGES.md (C16–C21).
++#
+ """
+ BkSys Co-Simulation Logical Process and Event Loop for PDES.
+ 
+@@ -23,6 +25,7 @@ from collections import defaultdict
+ import typing as tp
+ 
+ from .event import Event
++from .errors import CausalityError
+ from .logical_process import BkSysLogicalProcess, BkSysLogicalProcessState
+ from bkitevsim.queues import PriorityQueue
+ 
+@@ -163,6 +166,10 @@ class BkSysCoEventLoop:
+         Args:
+             event: The event to schedule.
+         """
++        if event.timestamp < self._current_time:  # [SPE-Dev1] C20 (FR-13)
++            raise CausalityError(
++                f"Event {event} scheduled at t={event.timestamp} but the simulation "
++                f"clock is already at t={self._current_time}")
+         self._event_queue.push(event)
+         # Waiters are notified in _process_events_at_current_time when the event's timestamp is reached
+     
+@@ -184,6 +191,15 @@ class BkSysCoEventLoop:
+         """
+         return BkSysFuture()
+     
++    def _start_virtual_timer(self, lp_id: int, timeout: float):
++        """[SPE-Dev1] C16: a future resolved by the scheduler at current_time + timeout (virtual time)."""
++        if not timeout >= 0:
++            raise ValueError(f"timeout must be >= 0, got {timeout}")
++        timer = self.create_future()
++        target = self._current_time + timeout
++        self._time_waiters.push((target, lp_id, timer), priority=target)
++        return timer
++
+     async def wait_for_event(self, lp_id: int, event_type: str, timeout: float = None) -> Event:
+         """Coroutine wait for a specific event type.
+         Elaspse time control until an event of the given type arrives.
+@@ -191,13 +207,13 @@ class BkSysCoEventLoop:
+         Args:
+             lp_id: ID of the LP waiting for the event.
+             event_type: Type of event to wait for.
+-            timeout: Optional timeout in seconds.
++            timeout: Optional timeout in VIRTUAL time units [SPE-Dev1 C16; was wall-clock seconds].
+             
+         Returns:
+             The received event.
+             
+         Raises:
+-            TIMEOUT_ERROR: If timeout expires before event arrives.
++            TIMEOUT_ERROR: If the virtual-time timeout expires before the event arrives.
+         """
+         future = self.create_future()
+         self._event_waiters[event_type].append((lp_id, future))
+@@ -205,18 +221,20 @@ class BkSysCoEventLoop:
+         self._lp_waiting_for[lp_id] = event_type
+         
+         try:
+-            if timeout:
+-                event = await asyncio.wait_for(future, timeout=timeout)
+-            else:
+-                event = await future
+-            self._lp_status[lp_id] = BkSysCoLPStatus.READY
+-            return event
+-        except TIMEOUT_ERROR:
+-            self._lp_status[lp_id] = BkSysCoLPStatus.READY
+-            # Remove from waiters
++            if timeout is None:
++                return await future
++            timer = self._start_virtual_timer(lp_id, timeout)
++            await asyncio.wait({future, timer}, return_when=FIRST_COMPLETED)
++            if future.done() and not future.cancelled():
++                timer.cancel()
++                return future.result()
++            future.cancel()
+             waiters = self._event_waiters[event_type]
+-            self._event_waiters[event_type] = [(lid, f) for lid, f in waiters if lid != lp_id]
+-            raise EVENT_TIMEOUT_ERROR(f"Timeout waiting for event type '{event_type}'")
++            self._event_waiters[event_type] = [(lid, f) for lid, f in waiters if f is not future]
++            raise TIMEOUT_ERROR(
++                f"LP {lp_id}: timeout after {timeout} virtual time units waiting for '{event_type}'")
++        finally:
++            self._lp_status[lp_id] = BkSysCoLPStatus.READY
+     
+     async def wait_until_time(self, lp_id: int, target_time: float) -> float:
+         """Coroutine wait until virtual time reaches target_time.
+@@ -349,13 +367,23 @@ class BkSysCoEventLoop:
+                     lp_instance.handle_event(event)
+                 except Exception as e:
+                     logger.error(f"Error in handle_event for LP {event.receiver_id}: {e}")
++                    raise  # [SPE-Dev1] C19: errors must not be silently ignored
+             
+-            # After delivering, check if any LPs are waiting for this event type
++            # After delivering, wake ONE waiter of the receiver for this event type.
++            # [SPE-Dev1] C18: the event is then removed from the LP's pending buffer so a
++            # later wait_for() does not receive the same event a second time.
+             waiters = self._event_waiters.get(event.event_type, [])
+             for lp_id, future in waiters:
+                 if lp_id == event.receiver_id and not future.done():
+                     future.set_result(event)
+                     self._lp_status[lp_id] = BkSysCoLPStatus.READY
++                    pending = getattr(lp_instance, "_pending_events", None)
++                    if pending:
++                        for i, buffered in enumerate(pending):
++                            if buffered is event:
++                                del pending[i]
++                                break
++                    break
+             
+             # Remove fulfilled waiters
+             self._event_waiters[event.event_type] = [
+@@ -416,6 +444,7 @@ class BkSysCoEventLoop:
+                                 task.result()
+                             except Exception as e:
+                                 logger.error(f"LP {lp_id} task failed: {e}")
++                                raise  # [SPE-Dev1] C19
+                 
+                 # Process all events at current time
+                 processed = self._process_events_at_current_time()
+@@ -445,7 +474,7 @@ class BkSysCoEventLoop:
+                 if not time_advanced:
+                     alive_lps = [lp_id for lp_id, status in self._lp_status.items()
+                              if status != BkSysCoLPStatus.TERMINATED]
+-                    if alive_lps:
++                    if not alive_lps:  # [SPE-Dev1] C21: condition was inverted
+                         logger.info("All LPs terminated - simulation complete")
+                     else:
+                         logger.warning(
+@@ -623,7 +652,7 @@ class BkSysCoLogicalProcess(BkSysLogicalProcess):
+         
+         Args:
+             event_type: Type of event to wait for.
+-            timeout: Optional timeout in wall-clock seconds.
++            timeout: Optional timeout in virtual time units [SPE-Dev1 C16].
+             
+         Returns:
+             The received event.
+@@ -634,6 +663,11 @@ class BkSysCoLogicalProcess(BkSysLogicalProcess):
+         """
+         if not self._event_loop:
+             raise RuntimeError("Event loop not set")
++        # [SPE-Dev1] C17: an event that arrived while this LP was not waiting is kept in
++        # _pending_events; return it instead of waiting forever.
++        for i, pending_event in enumerate(self._pending_events):
++            if pending_event.event_type == event_type:
++                return self._pending_events.pop(i)
+         return await self._event_loop.wait_for_event(self.lp_id, event_type, timeout)
+     
+     async def wait_until(self, target_time: float) -> float:
+@@ -657,7 +691,7 @@ class BkSysCoLogicalProcess(BkSysLogicalProcess):
+         
+         Args:
+             event_types: List of event types to wait for.
+-            timeout: Optional timeout in wall-clock seconds.
++            timeout: Optional timeout in virtual time units [SPE-Dev1 C16].
+             
+         Returns:
+             The first received event.
+@@ -688,10 +722,18 @@ class BkSysCoLogicalProcess(BkSysLogicalProcess):
+         try:
+             # Extract future objects
+             future_objects = [f for _, f in futures]
+-            if timeout:
+-                done, pending = await asyncio.wait(future_objects, timeout=timeout, return_when=FIRST_COMPLETED)
+-            else:
+-                done, pending = await asyncio.wait(future_objects, return_when=FIRST_COMPLETED)
++            timer = None
++            if timeout is not None:  # [SPE-Dev1] C16: virtual-time timeout
++                timer = self._event_loop._start_virtual_timer(self.lp_id, timeout)
++            done, pending = await asyncio.wait(
++                future_objects + ([timer] if timer else []), return_when=FIRST_COMPLETED)
++            if timer is not None:
++                if timer in done and not any(f in done for f in future_objects):
++                    raise TIMEOUT_ERROR(
++                        f"LP {self.lp_id}: timeout after {timeout} virtual time units "
++                        f"waiting for {event_types}")
++                timer.cancel()
++                done = {f for f in done if f is not timer}
+             
+             # Cancel pending futures
+             for et, future in futures:
+diff --git a/bkitevsim/core/logical_process.py b/bkitevsim/core/logical_process.py
+index fa35272..8413970 100644
+--- a/bkitevsim/core/logical_process.py
++++ b/bkitevsim/core/logical_process.py
+@@ -178,9 +178,58 @@ class BkSysLogicalProcess(ABC):
+         return self.local_virt_time
+     
+     def finalize(self) -> None:
+-        """Called at simulation end for cleanup."""
++        """Called at simulation end for cleanup.
++
++        [SPE-Dev1] The dispatchers now set local_virt_time to the final simulation
++        time before calling finalize(), so time-weighted statistics can be closed
++        with ``self.now``.
++        """
+         pass
+-    
++
++    # ----------------------------------------------------------------------------
++    # [SPE-Dev1] Convenience API for queueing models (C12). Purely additive.
++    # ----------------------------------------------------------------------------
++    @property
++    def now(self) -> float:
++        """Current local virtual time (alias of local_virt_time)."""
++        return self.local_virt_time
++
++    def schedule(
++        self,
++        delay: float,
++        event_type: str,
++        receiver_id: tp.Optional[int] = None,
++        payload: tp.Any = None,
++        priority: int = 0,
++    ) -> Event:
++        """Create and send an event at ``now + delay``.
++
++        Args:
++            delay: Non-negative virtual-time delay.
++            event_type: Event type string.
++            receiver_id: Destination LP (defaults to this LP).
++            payload: Optional payload.
++            priority: Tie-break for equal timestamps (smaller first).
++
++        Returns:
++            The event that was sent.
++
++        Raises:
++            ValueError: If delay is negative or NaN.
++        """
++        if not delay >= 0:
++            raise ValueError(f"LP {self.lp_id}: delay must be >= 0, got {delay}")
++        event = Event(
++            timestamp=self.local_virt_time + delay,
++            sender_id=self.lp_id,
++            receiver_id=self.lp_id if receiver_id is None else receiver_id,
++            event_type=event_type,
++            payload=payload,
++            priority=priority,
++        )
++        self.send_event(event)
++        return event
++
+     def __repr__(self) -> str:
+         return f"BkSysLP(id={self.lp_id}, local_virt_time={self.local_virt_time:.4f})"
+ 
+diff --git a/bkitevsim/core/rng.py b/bkitevsim/core/rng.py
+new file mode 100644
+index 0000000..e2a21ba
+--- /dev/null
++++ b/bkitevsim/core/rng.py
+@@ -0,0 +1,18 @@
++# [SPE-Dev1] Added for the course project – reproducible random streams (NFR-2, A5).
++"""
++Named random-number streams.
++
++``make_rng(seed, "arrival")`` and ``make_rng(seed, "service")`` are independent,
++deterministic streams derived from (seed, name). They do not depend on call order
++or on PYTHONHASHSEED, so the same configuration + seed always gives the same run,
++and one stream can be kept fixed while another factor changes (common random numbers).
++
++Never use the global ``random`` module inside models.
++"""
++from __future__ import annotations
++
++import random
++
++
++def make_rng(seed: int, name: str) -> random.Random:
++    return random.Random(f"{seed}:{name}")
+diff --git a/bkitevsim/core/simulation.py b/bkitevsim/core/simulation.py
+index 5509ca1..93b57ea 100644
+--- a/bkitevsim/core/simulation.py
++++ b/bkitevsim/core/simulation.py
+@@ -7,6 +7,8 @@
+ #
+ # Simulation module for BkitTEvSim Simulation Framework
+ #
++# [SPE-Dev1] Modified for the course project – see docs/CORE_CHANGES.md (C9, C13–C15).
++#
+ """
+ Simulation class.
+ """
+@@ -16,6 +18,7 @@ import logging
+ 
+ from .event import Event
+ from .logical_process import BkSysLogicalProcess, BkSysLogicalProcessState
++from .rng import make_rng
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -32,6 +35,10 @@ class SimulationOptions:
+         stats_file: Optional stats file path.
+         verbose: Enable verbose logging.
+         model_params: Additional model parameters.
++        queue: [SPE-Dev1] Event queue for sequential dispatchers: "ladder" or "heap".
++        strict: [SPE-Dev1] Raise on events addressed to unknown LPs (default True).
++        trace_file: [SPE-Dev1] Optional CSV path for the event trace (FR-18).
++        seed: [SPE-Dev1] Base seed for Simulation.rng(name) streams (NFR-2).
+     """
+     def __init__(
+         self,
+@@ -43,6 +50,10 @@ class SimulationOptions:
+         stats_file: Optional[str] = None,
+         verbose: bool = False,
+         model_params: Dict[str, Any] = None,
++        queue: str = "ladder",
++        strict: bool = True,
++        trace_file: Optional[str] = None,
++        seed: int = 0,
+     ):
+         """Initialize SimulationOptions.
+         
+@@ -64,6 +75,10 @@ class SimulationOptions:
+         self.stats_file = stats_file
+         self.verbose = verbose
+         self.model_params = model_params or {}
++        self.queue = queue
++        self.strict = strict
++        self.trace_file = trace_file
++        self.seed = seed
+ 
+ 
+ class Simulation:
+@@ -96,6 +111,8 @@ class Simulation:
+         self.dispatcher = None
+         self.lps: Dict[int, BkSysLogicalProcess] = {}
+         self._model_factories: Dict[str, Type[BkSysLogicalProcess]] = {}
++        self._has_run = False
++        self._tracer = None
+         
+         # Register models if provided
+         if models:
+@@ -105,7 +122,7 @@ class Simulation:
+                 self._model_factories[name + "_factory"] = factory
+                 logger.debug(f"Registered model '{name}' in simulation")
+     
+-    def create_lp(self, lp_id: int, model_name: str, **params) -> LogicalProcess:
++    def create_lp(self, lp_id: int, model_name: str, **params) -> BkSysLogicalProcess:
+         """Create an LP from a registered model.
+         
+         Args:
+@@ -117,8 +134,10 @@ class Simulation:
+             The created LogicalProcess instance.
+             
+         Raises:
+-            ValueError: If model_name is not registered.
++            ValueError: If model_name is not registered or lp_id is already used.
+         """
++        if lp_id in self.lps:  # [SPE-Dev1] C13: previously overwrote silently
++            raise ValueError(f"LP id {lp_id} already exists")
+         if model_name not in self._model_factories:
+             raise ValueError(f"Model '{model_name}' not registered. Available: {list(self._model_factories.keys())}")
+         
+@@ -141,7 +160,7 @@ class Simulation:
+         self.lps[lp_id] = lp
+         return lp
+     
+-    def create_lps(self, model_name: str, count: int, **params) -> List[LogicalProcess]:
++    def create_lps(self, model_name: str, count: int, **params) -> List[BkSysLogicalProcess]:
+         """Create multiple LPs of the same model.
+         
+         Args:
+@@ -180,15 +199,18 @@ class Simulation:
+                 end_time=self.options.end_time,
+                 bucket_width=self.options.bucket_width
+             )
+-        elif dispatcher_type == "sequential":
+-            self.dispatcher = SequentialEventDispatcher(
+-                end_time=self.options.end_time,
+-                bucket_width=self.options.bucket_width
+-            )
+-        elif dispatcher_type == "distributed_sequential":
+-            self.dispatcher = DistributedEventDispatcher(
++        elif dispatcher_type in ("sequential", "distributed_sequential"):
++            cls = (SequentialEventDispatcher if dispatcher_type == "sequential"
++                   else DistributedEventDispatcher)
++            if self.options.trace_file:
++                from .trace import CsvEventTracer
++                self._tracer = CsvEventTracer(self.options.trace_file)
++            self.dispatcher = cls(
+                 end_time=self.options.end_time,
+-                bucket_width=self.options.bucket_width
++                bucket_width=self.options.bucket_width,
++                queue=self.options.queue,
++                strict=self.options.strict,
++                tracer=self._tracer,
+             )
+         else:
+             raise ValueError(f"Unknown dispatcher type: {dispatcher_type}")
+@@ -201,9 +223,13 @@ class Simulation:
+         Returns:
+             Dictionary with simulation statistics including events_processed and wall_time.
+         """
++        if self._has_run:  # [SPE-Dev1] C14: one Simulation = one replication
++            raise RuntimeError("Simulation.run() can be called only once; create a new "
++                               "Simulation for each replication")
+         if not self.lps:
+             logger.warning("No LPs registered, nothing to simulate")
+             return {"events_processed": 0, "wall_time": 0.0}
++        self._has_run = True
+         
+         # Create dispatcher if not already created
+         if self.dispatcher is None:
+@@ -222,9 +248,17 @@ class Simulation:
+         
+         # Run simulation
+         logger.info(f"Starting simulation with {len(self.lps)} LPs using {self.options.dispatcher} dispatcher")
+-        stats = self.dispatcher.run()
++        try:
++            stats = self.dispatcher.run()
++        finally:
++            if self._tracer is not None:
++                self._tracer.close()
+         
+         return stats
++
++    def rng(self, name: str):
++        """[SPE-Dev1] Independent, reproducible random stream for (options.seed, name)."""
++        return make_rng(self.options.seed, name)
+     
+     def get_lp(self, lp_id: int) -> Optional[BkSysLogicalProcess]:
+         """Get LP by ID.
+diff --git a/bkitevsim/core/trace.py b/bkitevsim/core/trace.py
+new file mode 100644
+index 0000000..f293edb
+--- /dev/null
++++ b/bkitevsim/core/trace.py
+@@ -0,0 +1,53 @@
++# [SPE-Dev1] Added for the course project – FR-18 (event trace for verification).
++"""
++CSV event tracer.
++
++Usage::
++
++    with CsvEventTracer("trace.csv") as tracer:
++        dispatcher = SequentialEventDispatcher(end_time=10, tracer=tracer)
++        ...
++
++or ``SimulationOptions(trace_file="trace.csv")``.
++
++Columns: seq, time, event_type, sender_id, receiver_id, priority, payload
++``seq`` is the processing order; ``time`` never decreases.
++"""
++from __future__ import annotations
++
++import csv
++from typing import IO, Optional, Union
++
++from .event import Event
++
++
++class CsvEventTracer:
++    HEADER = ["seq", "time", "event_type", "sender_id", "receiver_id", "priority", "payload"]
++
++    def __init__(self, target: Union[str, IO[str]]):
++        if isinstance(target, str):
++            self._fh: Optional[IO[str]] = open(target, "w", newline="", encoding="utf-8")
++            self._own = True
++        else:
++            self._fh, self._own = target, False
++        self._writer = csv.writer(self._fh)
++        self._writer.writerow(self.HEADER)
++        self.count = 0
++
++    def __call__(self, event: Event) -> None:
++        self.count += 1
++        self._writer.writerow([
++            self.count, repr(float(event.timestamp)), event.event_type,
++            event.sender_id, event.receiver_id, getattr(event, "priority", 0), event.payload,
++        ])
++
++    def close(self) -> None:
++        if self._fh is not None and self._own:
++            self._fh.close()
++        self._fh = None
++
++    def __enter__(self) -> "CsvEventTracer":
++        return self
++
++    def __exit__(self, *exc) -> None:
++        self.close()
+diff --git a/bkitevsim/dispatchers/sequential_eventdispatcher.py b/bkitevsim/dispatchers/sequential_eventdispatcher.py
+index c0cd779..fdf4bbc 100644
+--- a/bkitevsim/dispatchers/sequential_eventdispatcher.py
++++ b/bkitevsim/dispatchers/sequential_eventdispatcher.py
+@@ -7,20 +7,30 @@
+ #
+ # Sequential Event Dispatcher
+ #
++# [SPE-Dev1] Modified for the course project – see docs/CORE_CHANGES.md (C5–C11).
++#
+ """
+ Sequential Event Dispatcher.
+ 
+ A single-threaded event dispatcher that processes events in strict timestamp order
+ using a centralized priority queue. Ideal for debugging and small simulations.
++
++Both dispatchers share one event loop (``run``); they differ only in how the next
++event is selected (``_peek_next``/``_pop_next``). With the global tie-break
++(timestamp, priority, scheduling order) they therefore process events in exactly
++the same order (NFR-2).
+ """
+ from __future__ import annotations
+-from typing import Dict, List, Optional, Type
++from typing import Callable, Dict, List, Optional
++import itertools
++import math
+ import time
+ import logging
+ 
+ from bkitevsim.core.event import Event
+-from bkitevsim.core.logical_process import BkSysLogicalProcess, BkSysLogicalProcessState
+-from bkitevsim.queues import LadderQueue
++from bkitevsim.core.errors import CausalityError, UnknownReceiverError
++from bkitevsim.core.logical_process import BkSysLogicalProcess
++from bkitevsim.queues import LadderQueue, make_event_queue
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -28,52 +38,67 @@ logger = logging.getLogger(__name__)
+ class SequentialEventDispatcher:
+     """
+     Sequential (single-threaded) event dispatcher.
+-    
++
+     Processes events in strict timestamp order using a central priority queue.
+     No parallelism - simple and deterministic execution.
+-    
++
+     Attributes:
+         lps: Dictionary mapping LP ID to LogicalProcess instance.
+-        event_queue: Central priority queue for all events (LadderQueue).
+-        current_time: Global simulation time.
++        event_queue: Central priority queue for all events (LadderQueue by default).
++        current_time: Global simulation time (virtual time only, FR-05).
+         end_time: Simulation end time.
++        strict: If True (default), events addressed to unknown LPs raise
++            UnknownReceiverError. If False, they are logged and counted in
++            stats["events_dropped"] (the original behaviour). Scheduling into the
++            past always raises CausalityError.
++        tracer: Optional callable(event) invoked for every processed event (FR-18).
+         stats: Performance statistics dictionary.
+     """
+-    
++
+     def __init__(
+         self,
+         end_time: float = float('inf'),
+-        bucket_width: float = 1.0
++        bucket_width: float = 1.0,
++        queue: str = "ladder",
++        strict: bool = True,
++        tracer: Optional[Callable[[Event], None]] = None,
+     ):
+         """Initialize the SequentialEventDispatcher.
+-        
++
+         Args:
+             end_time: Simulation end time. Defaults to infinity.
+             bucket_width: Bucket width for LadderQueue. Defaults to 1.0.
++            queue: "ladder" (default) or "heap".
++            strict: See class docstring. Defaults to True.
++            tracer: Optional callable(event) called before each event is handled.
+         """
+-        self.lps: Dict[int, LogicalProcess] = {}
++        self.lps: Dict[int, BkSysLogicalProcess] = {}
+         self.end_time = end_time
+         self.current_time = 0.0
+         self.bucket_width = bucket_width
++        self.queue_kind = queue
++        self.strict = strict
++        self.tracer = tracer
+         self.stats = {
+             "events_processed": 0,
++            "events_dropped": 0,
++            "final_time": 0.0,
+             "start_time": 0.0,
+             "end_time": 0.0,
+             "wall_time": 0.0
+         }
+-        
+-        # Initialize event queue - always use LadderQueue for parallel capability
+-        self.event_queue = LadderQueue[Event](bucket_width=bucket_width)
+-        
++
++        self.event_queue = make_event_queue(queue, bucket_width)
++
+         # LP to queue mapping (for multi-queue variants)
+         self._lp_queues: Dict[int, LadderQueue] = {}
+-    
+-    def register_lp(self, lp: LogicalProcess) -> None:
++        self._seq = itertools.count()
++        self._has_run = False
++
++    # ------------------------------------------------------------------ registry
++    def register_lp(self, lp: BkSysLogicalProcess) -> None:
+         """Register a Logical Process with the dispatcher.
+-        
+-        Args:
+-            lp: The LogicalProcess to register.
+-            
++
+         Raises:
+             ValueError: If an LP with the same ID is already registered.
+         """
+@@ -83,234 +108,179 @@ class SequentialEventDispatcher:
+         # Set the dispatcher's schedule_event as the LP's send_event method
+         lp.send_event = self.schedule_event
+         logger.debug(f"Registered LP {lp.lp_id}")
+-    
++
++    # ---------------------------------------------------------------- scheduling
++    def _admit(self, event: Event) -> bool:
++        """Validate an event before it enters a queue. Returns False if it is dropped."""
++        if event.timestamp < self.current_time:  # always an error (FR-13, C5)
++            raise CausalityError(
++                f"Event {event} scheduled at t={event.timestamp} but the simulation "
++                f"clock is already at t={self.current_time}")
++        if event.receiver_id not in self.lps:
++            msg = f"No LP found for receiver_id={event.receiver_id}"
++            if self.strict:
++                raise UnknownReceiverError(msg)
++            logger.warning(msg + ", dropping event")
++            self.stats["events_dropped"] += 1
++            return False
++        # global scheduling order -> deterministic tie-break across queues
++        event._bk_seq = next(self._seq)
++        return True
++
+     def schedule_event(self, event: Event) -> None:
+-        """Schedule an event for processing.
+-        
+-        Args:
+-            event: The event to schedule.
+-        """
+-        self.event_queue.push(event)
+-        logger.debug(f"Scheduled: {event}")
+-    
++        """Schedule an event for processing."""
++        if self._admit(event):
++            self.event_queue.push(event)
++            logger.debug(f"Scheduled: {event}")
++
+     def schedule_initial_events(self) -> None:
+         """Allow all LPs to schedule their initial events by calling their initialize() method."""
+         for lp in self.lps.values():
+             lp.initialize()
+-    
++
++    # ------------------------------------------------- next-event selection hooks
++    def _peek_next(self) -> Optional[Event]:
++        return self.event_queue.peek()
++
++    def _pop_next(self) -> Event:
++        return self.event_queue.pop()
++
++    # ------------------------------------------------------------------ main loop
+     def run(self) -> Dict:
+         """
+         Run the simulation until end_time or no more events.
+-        
++
+         Returns:
+-            Dictionary with simulation statistics including events_processed and wall_time.
++            Dictionary with simulation statistics including events_processed,
++            events_dropped, final_time and wall_time.
+         """
+-        logger.info(f"Starting sequential simulation until t={self.end_time}")
++        if self._has_run:
++            raise RuntimeError("A dispatcher can run only once; create a new one "
++                               "(new Simulation) for each replication")
++        self._has_run = True
++        logger.info(f"Starting {type(self).__name__} until t={self.end_time}")
+         self.stats["start_time"] = time.perf_counter()
+-        
+-        # Let LPs schedule initial events
++
+         self.schedule_initial_events()
+-        
+-        # Main simulation loop
+-        while not self.event_queue.is_empty():
+-            event = self.event_queue.pop()
++
++        while True:
++            event = self._peek_next()
+             if event is None:
+                 break
+-            
+-            # Check simulation end condition
++            # Check simulation end condition before removing the event (C7)
+             if event.timestamp > self.end_time:
+-                logger.debug(f"Event at t={event.timestamp:.4f} exceeds end_time={self.end_time}")
++                self.current_time = self.end_time
+                 break
+-            
+-            # Advance global time
++            self._pop_next()
++
++            # Queue invariant: time never goes backwards (FR-05, FR-13)
++            if event.timestamp < self.current_time:
++                raise CausalityError(
++                    f"Event queue returned t={event.timestamp} after t={self.current_time}")
+             self.current_time = event.timestamp
+-            
+-            # Deliver event to receiver LP
++
+             receiver = self.lps.get(event.receiver_id)
+-            if receiver is None:
+-                logger.warning(f"No LP found for receiver_id={event.receiver_id}, dropping event")
++            if receiver is None:  # defensive: _admit already filtered these
++                self.stats["events_dropped"] += 1
+                 continue
+-            
+-            # Update receiver's LVT
++
+             receiver.set_local_virt_time(event.timestamp)
+-            
+-            # Process event
++            if self.tracer is not None:
++                self.tracer(event)
++
+             try:
+                 receiver.handle_event(event)
+                 self.stats["events_processed"] += 1
+             except Exception as e:
+                 logger.error(f"Error processing event {event}: {e}")
+                 raise
+-        
+-        # Finalize all LPs
+-        for lp in self.lps.values():
+-            lp.finalize()
+-        
++
++        self._finalize_lps()
++
++        self.stats["final_time"] = self.current_time
+         self.stats["end_time"] = time.perf_counter()
+         self.stats["wall_time"] = self.stats["end_time"] - self.stats["start_time"]
+-        
++
+         logger.info(f"Simulation completed. Events processed: {self.stats['events_processed']}, "
+-                   f"Wall time: {self.stats['wall_time']:.4f}s, Final time: {self.current_time:.4f}")
+-        
++                    f"Wall time: {self.stats['wall_time']:.4f}s, Final time: {self.current_time:.4f}")
++
+         return self.stats
+-    
+-    def get_lp(self, lp_id: int) -> Optional[LogicalProcess]:
+-        """Get LP by ID.
+-        
+-        Args:
+-            lp_id: LP identifier.
+-            
+-        Returns:
+-            The LogicalProcess instance or None if not found.
+-        """
++
++    def _finalize_lps(self) -> None:
++        """Bring every LP's clock to the final simulation time, then finalize (C8)."""
++        for lp in self.lps.values():
++            if math.isfinite(self.current_time) and lp.local_virt_time < self.current_time:
++                lp.set_local_virt_time(self.current_time)
++            lp.finalize()
++
++    def get_lp(self, lp_id: int) -> Optional[BkSysLogicalProcess]:
++        """Get LP by ID."""
+         return self.lps.get(lp_id)
+-    
+-    def get_all_lps(self) -> List[LogicalProcess]:
+-        """Get all registered LPs.
+-        
+-        Returns:
+-            List of all registered LogicalProcess instances.
+-        """
++
++    def get_all_lps(self) -> List[BkSysLogicalProcess]:
++        """Get all registered LPs."""
+         return list(self.lps.values())
+-    
++
+     def __repr__(self) -> str:
+-        return (f"SequentialEventDispatcher(lps={len(self.lps)}, "
++        return (f"{type(self).__name__}(lps={len(self.lps)}, "
+                 f"queue_size={len(self.event_queue)}, time={self.current_time:.4f})")
+ 
+ 
+ class DistributedEventDispatcher(SequentialEventDispatcher):
+     """
+     Sequential dispatcher with per-LP queues (partitioned).
+-    
++
+     Each LP has its own local event queue. The dispatcher selects the LP
+-    with the minimum next event timestamp. This mimics the structure of
+-    parallel dispatchers but runs sequentially.
+-    
++    with the minimum next event (timestamp, priority, scheduling order). This
++    mimics the structure of parallel dispatchers but runs sequentially.
++
+     Attributes:
+-        _lp_queues: Dictionary mapping LP IDs to their local LadderQueue instances.
++        _lp_queues: Dictionary mapping LP IDs to their local queue instances.
+         _lp_next_event: Dictionary mapping LP IDs to their next pending event.
+     """
+-    
+-    def __init__(self, end_time: float = float('inf'), bucket_width: float = 1.0):
+-        """Initialize the DistributedEventDispatcher.
+-        
+-        Args:
+-            end_time: Simulation end time. Defaults to infinity.
+-            bucket_width: Bucket width for LadderQueue. Defaults to 1.0.
+-        """
+-        super().__init__(end_time, bucket_width)
++
++    def __init__(self, end_time: float = float('inf'), bucket_width: float = 1.0,
++                 queue: str = "ladder", strict: bool = True,
++                 tracer: Optional[Callable[[Event], None]] = None):
++        super().__init__(end_time, bucket_width, queue, strict, tracer)
+         self._lp_queues: Dict[int, LadderQueue] = {}
+         self._lp_next_event: Dict[int, Optional[Event]] = {}
+-    
+-    def register_lp(self, lp: LogicalProcess) -> None:
+-        """Register a Logical Process with the dispatcher.
+-        
+-        Args:
+-            lp: The LogicalProcess to register.
+-        """
++
++    def register_lp(self, lp: BkSysLogicalProcess) -> None:
++        """Register a Logical Process with the dispatcher."""
+         super().register_lp(lp)
+-        self._lp_queues[lp.lp_id] = LadderQueue[Event](bucket_width=self.bucket_width)
++        self._lp_queues[lp.lp_id] = make_event_queue(self.queue_kind, self.bucket_width)
+         self._lp_next_event[lp.lp_id] = None
+-    
++
+     def schedule_event(self, event: Event) -> None:
+-        """Schedule event in the receiver's local queue.
+-        
+-        Args:
+-            event: The event to schedule.
+-        """
+-        queue = self._lp_queues.get(event.receiver_id)
+-        if queue is None:
+-            logger.warning(f"No queue for LP {event.receiver_id}, using central queue")
+-            self.event_queue.push(event)
+-        else:
+-            queue.push(event)
+-            # Update next event for this LP
++        """Schedule event in the receiver's local queue."""
++        if self._admit(event):
++            self._lp_queues[event.receiver_id].push(event)
+             self._update_next_event(event.receiver_id)
+-    
++
+     def _update_next_event(self, lp_id: int) -> None:
+-        """Update the cached next event for an LP.
+-        
+-        Args:
+-            lp_id: ID of the LP to update.
+-        """
++        """Update the cached next event for an LP."""
+         queue = self._lp_queues.get(lp_id)
+-        if queue and not queue.is_empty():
+-            self._lp_next_event[lp_id] = queue.peek()
+-        else:
+-            self._lp_next_event[lp_id] = None
+-    
++        self._lp_next_event[lp_id] = queue.peek() if queue else None
++
++    @staticmethod
++    def _key(event: Event):
++        return (event.timestamp, event.priority, event._bk_seq)
++
+     def _find_min_event(self) -> Optional[Event]:
+-        """Find the LP with the minimum next event timestamp.
+-        
+-        Returns:
+-            The event with the minimum timestamp, or None if no events pending.
+-        """
+-        min_event = None
+-        min_lp_id = None
+-        
+-        for lp_id, event in self._lp_next_event.items():
+-            if event is not None:
+-                if min_event is None or event.timestamp < min_event.timestamp:
+-                    min_event = event
+-                    min_lp_id = lp_id
+-        
+-        return min_event
+-    
+-    def run(self) -> Dict:
+-        """Run partitioned sequential simulation.
+-        
+-        Returns:
+-            Dictionary with simulation statistics including events_processed and wall_time.
+-        """
+-        logger.info(f"Starting partitioned sequential simulation until t={self.end_time}")
+-        self.stats["start_time"] = time.perf_counter()
+-        
+-        self.schedule_initial_events()
+-        
+-        # Initialize next events
+-        for lp_id in self._lp_queues:
+-            self._update_next_event(lp_id)
+-        
+-        while True:
+-            event = self._find_min_event()
+-            if event is None:
+-                break
+-            
+-            if event.timestamp > self.end_time:
+-                break
+-            
+-            # Pop from the LP's queue
+-            queue = self._lp_queues[event.receiver_id]
+-            queue.pop()  # Remove the event we're processing
+-            self._update_next_event(event.receiver_id)
+-            
+-            self.current_time = event.timestamp
+-            
+-            receiver = self.lps.get(event.receiver_id)
+-            if receiver is None:
+-                continue
+-            
+-            # Synchronize LP's local virtual time to global time (event timestamp)
+-            old_lvt = receiver.local_virt_time
+-            receiver.set_local_virt_time(event.timestamp)
+-            
+-            # Log synchronization for visualization
+-            logger.debug(f"SYNC: LP {event.receiver_id} LVT {old_lvt:.3f} -> {event.timestamp:.3f} (GVT={self.current_time:.3f})")
+-            
+-            try:
+-                receiver.handle_event(event)
+-                self.stats["events_processed"] += 1
+-            except Exception as e:
+-                logger.error(f"Error processing event {event}: {e}")
+-                raise
+-        
+-        for lp in self.lps.values():
+-            lp.finalize()
+-        
+-        self.stats["end_time"] = time.perf_counter()
+-        self.stats["wall_time"] = self.stats["end_time"] - self.stats["start_time"]
+-        
+-        logger.info(f"Partitioned simulation completed. Events: {self.stats['events_processed']}, "
+-                   f"Wall time: {self.stats['wall_time']:.4f}s")
+-        
+-        return self.stats
+\ No newline at end of file
++        """Find the pending event with the minimum (timestamp, priority, scheduling order) (C10)."""
++        best = None
++        for event in self._lp_next_event.values():
++            if event is not None and (best is None or self._key(event) < self._key(best)):
++                best = event
++        return best
++
++    def _peek_next(self) -> Optional[Event]:
++        return self._find_min_event()
++
++    def _pop_next(self) -> Event:
++        event = self._find_min_event()
++        self._lp_queues[event.receiver_id].pop()
++        self._update_next_event(event.receiver_id)
++        logger.debug(f"SYNC: LP {event.receiver_id} LVT -> {event.timestamp:.3f}")
++        return event
+diff --git a/bkitevsim/queues/__init__.py b/bkitevsim/queues/__init__.py
+index 6839220..f667d94 100644
+--- a/bkitevsim/queues/__init__.py
++++ b/bkitevsim/queues/__init__.py
+@@ -11,5 +11,16 @@
+ """Priority queue implementations for PDES."""
+ from .ladder_queue import LadderQueue
+ from .priority_queue import PriorityQueue
++from .heap_queue import HeapEventQueue  # [SPE-Dev1]
+ 
+-__all__ = ["LadderQueue", "PriorityQueue"]
+\ No newline at end of file
++__all__ = ["LadderQueue", "PriorityQueue", "HeapEventQueue"]
++
++
++def make_event_queue(kind: str = "ladder", bucket_width: float = 1.0):
++    """[SPE-Dev1] Factory: kind = "ladder" (default) or "heap"."""
++    kind = kind.lower()
++    if kind == "ladder":
++        return LadderQueue(bucket_width=bucket_width)
++    if kind == "heap":
++        return HeapEventQueue(bucket_width=bucket_width)
++    raise ValueError(f"Unknown queue kind: {kind!r} (use 'ladder' or 'heap')")
+\ No newline at end of file
+diff --git a/bkitevsim/queues/heap_queue.py b/bkitevsim/queues/heap_queue.py
+new file mode 100644
+index 0000000..e78526f
+--- /dev/null
++++ b/bkitevsim/queues/heap_queue.py
+@@ -0,0 +1,65 @@
++# [SPE-Dev1] Added for the course project – see docs/CORE_CHANGES.md (C4).
++"""
++HeapEventQueue – binary-heap event queue with the same API as LadderQueue.
++
++Used as a reference implementation in tests (FR-02) and as an alternative queue
++(``SimulationOptions(queue="heap")``) for benchmarking against LadderQueue (FR-20).
++Ordering contract: (timestamp, priority, insertion order).
++"""
++from __future__ import annotations
++
++import heapq
++import itertools
++from typing import Generic, List, Optional, TypeVar
++
++from ..core.event import Event
++
++T = TypeVar("T", bound=Event)
++
++
++class HeapEventQueue(Generic[T]):
++    def __init__(self, bucket_width: float = 1.0, num_buckets: int = 1024):
++        # bucket_width/num_buckets accepted only for drop-in compatibility
++        self.bucket_width = bucket_width
++        self._heap: List[tuple] = []
++        self._counter = itertools.count()
++
++    def push(self, item: T) -> None:
++        ts = item.timestamp
++        if ts != ts:
++            raise ValueError("timestamp cannot be NaN")
++        heapq.heappush(self._heap, (ts, getattr(item, "priority", 0), next(self._counter), item))
++
++    def pop(self) -> Optional[T]:
++        return heapq.heappop(self._heap)[-1] if self._heap else None
++
++    def peek(self) -> Optional[T]:
++        return self._heap[0][-1] if self._heap else None
++
++    def peek_timestamp(self) -> Optional[float]:
++        return self._heap[0][0] if self._heap else None
++
++    def pop_events_after(self, timestamp: float) -> List[T]:
++        keep = [e for e in self._heap if e[0] <= timestamp]
++        removed = sorted(e for e in self._heap if e[0] > timestamp)
++        self._heap = keep
++        heapq.heapify(self._heap)
++        return [e[-1] for e in removed]
++
++    def is_empty(self) -> bool:
++        return not self._heap
++
++    def size(self) -> int:
++        return len(self._heap)
++
++    def clear(self) -> None:
++        self._heap.clear()
++
++    def __len__(self) -> int:
++        return len(self._heap)
++
++    def __bool__(self) -> bool:
++        return bool(self._heap)
++
++    def __repr__(self) -> str:
++        return f"HeapEventQueue(size={len(self._heap)})"
+diff --git a/bkitevsim/queues/ladder_queue.py b/bkitevsim/queues/ladder_queue.py
+index 34fb3d1..7cfb77f 100644
+--- a/bkitevsim/queues/ladder_queue.py
++++ b/bkitevsim/queues/ladder_queue.py
+@@ -7,18 +7,34 @@
+ #
+ # LadderQueue - parallel discrete event simulation.
+ #
++# [SPE-Dev1] Modified for the course project – see docs/CORE_CHANGES.md (C1, C2, C3).
++#
+ """
+ LadderQueue - A scalable priority queue for parallel discrete event simulation.
+ 
+ Based on the Ladder Queue data structure optimized for PDES simulations.
+ 
+-# Tang, Wai Teng, Rick Siow Mong Goh, and Ian Li-Jin Thng. 
++# Tang, Wai Teng, Rick Siow Mong Goh, and Ian Li-Jin Thng.
+ # "Ladder queue: An O (1) priority queue structure for large-scale discrete event simulation."
+ # ACM Transactions on Modeling and Computer Simulation (TOMACS) 15.3 (2005).
++
++Ordering contract (FR-02): items are returned by (timestamp, priority, insertion order).
++
++Changes vs. the original release:
++  C1  The bucket index was ``int(ts / width) % num_buckets`` (a circular buffer).
++      Once simulated time passed ``num_buckets * bucket_width`` (1024 time units
++      with defaults, 1.024 with bucket_width=0.001), a later event could land in a
++      lower bucket and be popped *before* earlier events, so the simulation clock
++      went backwards. Buckets are now keyed by the absolute ``floor(ts / width)``;
++      they live in a dict, so no circular wrap is needed.
++  C2  Ties are broken by ``Event.priority`` before insertion order. ``+inf``
++      timestamps are accepted (they go to a dedicated last bucket).
++  C3  Bucket bookkeeping is O(log B) instead of an O(B) ``in list`` scan, and
++      ``peek_timestamp``/``pop_events_after`` were cleaned up.
+ """
+ from __future__ import annotations
+-from typing import Generic, TypeVar, List, Optional, Dict
+-from collections import defaultdict
++from typing import Generic, TypeVar, List, Optional, Dict, Tuple, Any
++import math
+ import threading
+ 
+ # Binary search library
+@@ -28,89 +44,79 @@ from ..core.event import Event
+ 
+ T = TypeVar('T', bound=Event)
+ 
++_INF_BUCKET = math.inf  # bucket key for events at timestamp +inf
++
+ 
+ class LadderQueue(Generic[T]):
+     """
+     A Ladder Queue implementation.
+-       
++
+     Attributes:
+         bucket_width: Time range covered by each bucket.
+-        num_buckets: Number of buckets in the ladder (circular buffer).
+-        _buckets: A dictionary mapping bucket index to list of events
+-        _bucket_boundaries: A sorted list of bucket boundaries (timestamps) bucket min timestamps
++        num_buckets: Kept for API compatibility; no longer used for wrapping (C1).
++        _buckets: A dictionary mapping absolute bucket index to a sorted list of entries
++        _bucket_boundaries: A sorted list of non-empty bucket indices
+         _min_bucket_idx: Current minimum bucket index for fast access
+         _max_bucket_idx: Current maximum bucket index for fast access
+-        _entry_count: Entry counter
++        _entry_count: Entry counter (insertion order tie-breaker)
+     """
+-    
++
+     def __init__(self, bucket_width: float = 1.0, num_buckets: int = 1024):
+         """Initialize the Ladder Queue.
+-        
++
+         Args:
+             bucket_width: Time range covered by each bucket. Defaults to 1.0.
+-            num_buckets: Number of buckets in the ladder (circular buffer). Defaults to 1024.
++            num_buckets: Kept for compatibility with the original API (unused).
+         """
++        if not bucket_width > 0:
++            raise ValueError("bucket_width must be > 0")
+         self.bucket_width = bucket_width
+         self.num_buckets = num_buckets
+-        self._buckets: Dict[int, List[T]] = defaultdict(list)
+-        self._bucket_boundaries: List[float] = []  
+-        self._min_bucket_idx: Optional[int] = None
+-        self._max_bucket_idx: Optional[int] = None
++        self._buckets: Dict[Any, List[Tuple[float, int, int, T]]] = {}
++        self._bucket_boundaries: List[Any] = []
++        self._min_bucket_idx: Optional[Any] = None
++        self._max_bucket_idx: Optional[Any] = None
+         self._entry_count = 0
+         self._lock = threading.RLock()
+         self._size = 0
+-    
+-    def _get_bucket_index(self, timestamp: float) -> int:
+-        """Calculate bucket index for a given timestamp.
+-        
+-        Args:
+-            timestamp: The timestamp to calculate bucket index for.
+-            
+-        Returns:
+-            The bucket index for the given timestamp.
+-        """
+-        return int(timestamp / self.bucket_width) % self.num_buckets
+-    
+-    def _get_bucket_min_time(self, bucket_idx: int) -> float:
+-        """Get the minimum timestamp for a bucket index.
+-        
+-        Args:
+-            bucket_idx: The bucket index.
+-            
+-        Returns:
+-            The minimum timestamp for the given bucket index.
++
++    def _get_bucket_index(self, timestamp: float):
++        """Calculate the absolute bucket index for a given timestamp.
++
++        Monotonic in ``timestamp``: ts1 <= ts2 implies index(ts1) <= index(ts2),
++        which is what makes "smallest bucket first" a correct ordering (C1).
+         """
++        if timestamp == math.inf:
++            return _INF_BUCKET
++        return math.floor(timestamp / self.bucket_width)
++
++    def _get_bucket_min_time(self, bucket_idx) -> float:
++        """Get the minimum timestamp for a bucket index."""
+         return bucket_idx * self.bucket_width
+-    
++
+     def push(self, item: T) -> None:
+         """Add an event to the appropriate bucket.
+-        
++
+         Args:
+             item: The event to add to the queue.
+         """
+         ts = item.timestamp
+         if ts != ts:  # NaN check
+             raise ValueError("timestamp cannot be NaN")
+-        
++
+         with self._lock:
+-            bucket_idx = self._get_bucket_index(item.timestamp)
+-            bucket = self._buckets[bucket_idx]
+-            
+-            # Insert in timestamp order within bucket (with entry count tiebreaker)
+-            entry = (item.timestamp, self._entry_count, item)
+-            bisect.insort(bucket, entry)
+-            
+-            # Update min and max bucket index
+-            if self._min_bucket_idx is None or bucket_idx < self._min_bucket_idx:
+-                self._min_bucket_idx = bucket_idx
+-            if self._max_bucket_idx is None or bucket_idx > self._max_bucket_idx:
+-                self._max_bucket_idx = bucket_idx
+-            
+-            # Update the state bucket boundaries
+-            if bucket_idx not in self._bucket_boundaries:
++            bucket_idx = self._get_bucket_index(ts)
++            bucket = self._buckets.get(bucket_idx)
++            if bucket is None:
++                bucket = self._buckets[bucket_idx] = []
+                 bisect.insort(self._bucket_boundaries, bucket_idx)
++                self._refresh_min_max()
++
++            # Insert in (timestamp, priority, insertion order) within the bucket
++            entry = (ts, getattr(item, "priority", 0), self._entry_count, item)
++            bisect.insort(bucket, entry)  # entry_count is unique -> never compares items
+ 
+-            self._entry_count += 1            
++            self._entry_count += 1
+             self._size += 1
+ 
+     def _refresh_min_max(self) -> None:
+@@ -121,94 +127,54 @@ class LadderQueue(Generic[T]):
+             self._min_bucket_idx = None
+             self._max_bucket_idx = None
+ 
+-    def _drop_bucket(self, idx: int) -> None:
+-        """Remove a bucket and refresh min/max from the boundaries.
+-
+-        Args:
+-            index: The event to add to the queue.
+-        """
++    def _drop_bucket(self, idx) -> None:
++        """Remove a bucket and refresh min/max from the boundaries."""
+         self._buckets.pop(idx, None)
+ 
+         i = bisect.bisect_left(self._bucket_boundaries, idx)
+         if i < len(self._bucket_boundaries) and self._bucket_boundaries[i] == idx:
+             del self._bucket_boundaries[i]
+ 
+-        # Update min/max bucket boundaries 
+         self._refresh_min_max()
+-    
++
+     def pop(self) -> Optional[T]:
+-        """Get the item.
+-        
+-        Returns:
+-            The returned item.
+-        """
++        """Remove and return the earliest item, or None if the queue is empty."""
+         with self._lock:
+             if self._size == 0:
+                 return None
+-            
+-            # Find the minimum non-empty bucket
+-            while self._min_bucket_idx is not None:
+-                idx = self._min_bucket_idx
+-                bucket = self._buckets.get(idx)
+-                if not bucket:
+-                    # Bucket is empty, remove and continue
+-                    self._drop_bucket(idx)
+-                    continue
+-  
+-                _, _, item = bucket.pop(0)
+-                self._size -= 1
+-  
+-                if not bucket:
+-                    # After pop item, bucket might empty - drop it
+-                    self._drop_bucket(idx)
+-               
+-                return item
+-            
+-            # Queue is empty
+-            return None
++            idx = self._min_bucket_idx
++            bucket = self._buckets[idx]
++            item = bucket.pop(0)[-1]
++            self._size -= 1
++            if not bucket:
++                self._drop_bucket(idx)
++            return item
+ 
+     def pop_events_after(self, timestamp: float) -> List[T]:
+-        """Get the item after timestamp.
+-        
++        """Remove and return every item whose timestamp is strictly greater than ``timestamp``.
++
+         Args:
+             timestamp: The timestamp threshold.
+-            
++
+         Returns:
+-            Get item.
++            The removed items, in queue order.
+         """
+         with self._lock:
+-            removed = []
++            removed: List[T] = []
+             if self._size == 0:
+                 return removed
+-            
+-            # Find buckets that might contain events after timestamp
+             target_bucket = self._get_bucket_index(timestamp)
+-            bounds = self._bucket_boundaries
+-            
+-            # Check current bucket and all higher buckets
+-            for bucket_idx in list(self._buckets.keys()):
+-                if bucket_idx > target_bucket:
+-                    # All events in this bucket are after timestamp
+-                    bucket = self._buckets[bucket_idx]
+-                    for _, _, item in bucket:
+-                        removed.append(item)
+-                    self._size -= len(bucket)
++            for bucket_idx in list(self._bucket_boundaries):
++                if bucket_idx < target_bucket:
++                    continue
++                bucket = self._buckets[bucket_idx]
++                keep = [e for e in bucket if e[0] <= timestamp]
++                removed.extend(e[-1] for e in bucket if e[0] > timestamp)
++                if keep:
++                    self._buckets[bucket_idx] = keep
++                else:
+                     self._drop_bucket(bucket_idx)
+-                elif bucket_idx == target_bucket:
+-                    # Need to check individual events in this bucket
+-                    bucket = self._buckets[bucket_idx]
+-                    new_bucket = []
+-                    for entry in bucket:
+-                        if entry[0] > timestamp:
+-                            removed.append(entry[2])
+-                            self._size -= 1
+-                        else:
+-                            new_bucket.append(entry)
+-                    if new_bucket:
+-                        self._buckets[bucket_idx] = new_bucket
+-                    else:
+-                        self._drop_bucket(bucket_idx)
+-
++            self._size -= len(removed)
+             return removed
+ 
+     def remove_events_after(self, timestamp: float) -> List[T]:
+@@ -216,64 +182,29 @@ class LadderQueue(Generic[T]):
+         return self.pop_events_after(timestamp)
+ 
+     def peek(self) -> Optional[T]:
+-        """Return the event with the smallest timestamp without removing it.
+-        
+-        Returns:
+-            The event with the smallest timestamp, or None if queue is empty.
+-        """
++        """Return the earliest item without removing it, or None if empty."""
+         with self._lock:
+-            if self._size == 0 or self._min_bucket_idx is None:
++            if self._size == 0:
+                 return None
+-            
+-            bucket = self._buckets.get(self._min_bucket_idx)
+-            if bucket:
+-                return bucket[0][2]
+-            return None
+-    
++            return self._buckets[self._min_bucket_idx][0][-1]
++
+     def peek_timestamp(self) -> Optional[float]:
+-        """Get the item.
+-        
+-        Returns:
+-            The return item.
+-        """
++        """Return the timestamp of the earliest item, or None if empty."""
+         with self._lock:
+-            if self._size == 0 or self._min_bucket_idx is None:
++            if self._size == 0:
+                 return None
+-            bucket = self._buckets.get(self._min_bucket_idx)
+-            if bucket:
+-                return bucket[0][0]
+-            return None
+-        
+-            min_ts = None
+-            for bucket in self._buckets.values():
+-                if bucket:
+-                    local_min = min(item[0] for item in bucket)
+-                    if min_ts is None or local_min < min_ts:
+-                        min_ts = local_min
+-                        
+-            return min_ts
+-
+-
+-
+-    
++            return self._buckets[self._min_bucket_idx][0][0]
++
+     def is_empty(self) -> bool:
+-        """Check if the queue is empty.
+-        
+-        Returns:
+-            True if queue is empty, False otherwise.
+-        """
++        """Check if the queue is empty."""
+         with self._lock:
+             return self._size == 0
+-    
++
+     def size(self) -> int:
+-        """Return the number of events in the queue.
+-        
+-        Returns:
+-            Number of events in the queue.
+-        """
++        """Return the number of events in the queue."""
+         with self._lock:
+             return self._size
+-    
++
+     def clear(self) -> None:
+         """Remove all events from the queue."""
+         with self._lock:
+@@ -283,25 +214,15 @@ class LadderQueue(Generic[T]):
+             self._max_bucket_idx = None
+             self._size = 0
+             self._entry_count = 0
+-    
++
+     def __len__(self) -> int:
+-        """Return the number of events in the queue.
+-        
+-        Returns:
+-            Number of events in the queue.
+-        """
+         with self._lock:
+             return self._size
+-    
++
+     def __bool__(self) -> bool:
+-        """Check if the queue is non-empty.
+-        
+-        Returns:
+-            True if queue has events, False otherwise.
+-        """
+         with self._lock:
+             return self._size > 0
+-    
++
+     def __repr__(self) -> str:
+         with self._lock:
+-            return f"LadderQueue(size={self._size}, buckets={len(self._buckets)})"
+\ No newline at end of file
++            return f"LadderQueue(size={self._size}, buckets={len(self._buckets)})"

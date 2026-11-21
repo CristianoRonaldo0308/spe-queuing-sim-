@@ -1,0 +1,30 @@
+[project]
+name = "spe-queuing-sim"
+version = "0.2.0"
+description = "Queuing-system DES project on the BkiTevSim framework (CO3007)"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+analysis = ["numpy", "scipy", "matplotlib"]
+dev = ["pytest", "ruff"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# Mã gốc của giảng viên: chỉ bắt lỗi thật (pyflakes), không ép đổi style
+"bkitevsim/**" = ["E", "W", "I", "B", "UP", "F401"]
+"apps/**" = ["E", "W", "I", "B", "UP", "F401", "F541"]
+"scenarios/**" = ["E", "W", "I", "B", "UP", "F401", "F541"]
+"tests/**" = ["B017"]

@@ -1,0 +1,48 @@
+# SPE Queuing Simulation – BTL System Performance Evaluation (CO3007)
+
+Mô phỏng sự kiện rời rạc (DES) để đánh giá hiệu năng hệ thống hàng đợi
+(M/M/1, M/M/1/K, M/M/∞, M/M/n/n, M/M/c, M/M/c/K và queuing network), có cơ chế bất đồng bộ.
+
+DES core là framework **BkiTevSim** do giảng viên cung cấp (thư mục `bkitevsim/`), đã được sửa lỗi
+và bổ sung cho đủ đặc tả. Toàn bộ thay đổi được liệt kê trong `docs/CORE_CHANGES.md`.
+README gốc của framework: `docs/bkitevsim_original_README.md`.
+
+> ⚠️ `LICENSE` chỉ cho phép dùng framework để học trong môn CO3007 → giữ repo ở chế độ **private**.
+
+## Cấu trúc
+
+```
+bkitevsim/            DES core (framework của GV, đã sửa)                         [Dev 1]
+  core/                 Event, BkSysLogicalProcess, BkSysCoLogicalProcess, BkSysCoEventLoop,
+                        Simulation, SimulationOptions, errors, trace, rng
+  dispatchers/          SequentialEventDispatcher, DistributedEventDispatcher
+  queues/               LadderQueue, HeapEventQueue, PriorityQueue
+apps/, scenarios/     Ví dụ mẫu của giảng viên (giữ nguyên)
+models/               Source, Station(c, K), Sink, 6 preset, network              [Dev 2, Dev 3]
+async_layer/          Điều phối bất đồng bộ, replication song song, Future        [Dev 4]
+analysis/             Công thức giải tích, replication, CI 95%, biểu đồ           [Dev 4, Test 3]
+configs/              Cấu hình thí nghiệm
+examples/             mm1_smoke, trace_dd1 – chỉ để kiểm core
+benchmarks/           bench_queue: LadderQueue vs heap
+tests/                116 test (pytest)
+docs/                 CORE_CHANGES, INTERFACE, ARCHITECTURE, TRACEABILITY_CORE,
+                      USER_MANUAL_CORE, KNOWN_ISSUES, patches/
+```
+
+## Chạy nhanh (từ thư mục gốc repo)
+
+```bash
+pip install pytest ruff
+python -m pytest                              # toàn bộ test
+python -m examples.mm1_smoke                  # M/M/1: W≈0.2, U≈0.5
+python -m examples.trace_dd1                  # trace D/D/1 so với tính tay
+python -m apps.synchronous_sequential_app     # ví dụ của giảng viên
+```
+Có `make` (Linux/macOS/Git Bash): `make help`.
+
+## Tài liệu
+- Viết mô hình mới: `docs/INTERFACE.md`, `docs/USER_MANUAL_CORE.md`
+- Kiến trúc và sơ đồ: `docs/ARCHITECTURE.md`
+- Lỗi đã sửa trong framework: `docs/CORE_CHANGES.md`; giới hạn còn lại: `docs/KNOWN_ISSUES.md`
+- Truy vết yêu cầu → test: `docs/TRACEABILITY_CORE.md`
+- Quy ước nhóm: `CONTRIBUTING.md`. Tiến độ: `STATUS.md`
