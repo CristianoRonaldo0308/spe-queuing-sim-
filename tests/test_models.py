@@ -5,7 +5,8 @@ from collections.abc import Callable
 
 import pytest
 
-from examples.mm1_smoke import SERVER_ID, SOURCE_ID, build as build_mm1
+from examples.mm1_smoke import SERVER_ID, SOURCE_ID
+from examples.mm1_smoke import build as build_mm1
 from examples.mm1k_smoke import build as build_mm1k
 
 
