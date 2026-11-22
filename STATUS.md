@@ -2,21 +2,17 @@
 
 | Module | Phụ trách | FR | Trạng thái |
 |---|---|---|---|
-| DES core = bkitevsim (sửa lỗi + bổ sung) | Dev 1 | FR-01–05, 13, 18, 20 | ✅ Xong – 21 thay đổi (docs/CORE_CHANGES.md), 116 test pass |
-| Interface core | Dev 1 + Design 2 | – | 🟡 Đề xuất v0.2, chờ họp chốt (docs/INTERFACE.md mục 6) |
-| models: Source, Sink, M/M/1, M/M/1/K | Dev 2 | FR-06–09, 14 | ⬜ Chưa có module production trong checkout này |
-| models: Station(c,K), 4 mô hình multi-server | Dev 3 | FR-06–09, 14 | ✅ Implementation + 41 test độc lập + validation 5 seed; chờ tích hợp production Dev 2/4. Xem docs/DEV3_MULTISERVER.md |
-| models: queuing network | Dev 3 | FR-19 | ⬜ Chờ giảng viên xác nhận phạm vi |
-| async_layer | Dev 4 | FR-10–12 | ⬜ Chưa bắt đầu (nền: BkSysCoEventLoop đã sửa, timeout theo thời gian ảo) |
-| analysis: lý thuyết, replication, CI 95%, báo cáo | Dev 4 + Test 3 | FR-15, 17 | ⬜ Chưa bắt đầu |
-| CLI + configs | Dev 4 | FR-16, NFR-6 | ⬜ Chưa bắt đầu |
-| Test plan, test cases | Test 1, 2, 3 | – | ⬜ Chưa bắt đầu (tham khảo docs/TRACEABILITY_CORE.md) |
-| Architecture & Class Diagram | Design 2 | – | 🟡 Có bản nháp phần core (docs/ARCHITECTURE.md) |
+| DES core = bkitevsim | Dev 1 | FR-01–05, 13, 18, 20 | ✅ Hoàn thành thay đổi core |
+| Interface core + queue models | Dev 1, Design 2, Dev 2/3/4 | FR-01–09, 14 | 🟡 v0.3; Dev 3 đã xác nhận Job/payload, event và record per-visit |
+| Source, M/M/1, M/M/1/K | Dev 2 | FR-06–08, 14 | ✅ Đã tích hợp: Job, Source, record/thống kê và test single-server |
+| M/M/∞, M/M/n/n, M/M/c, M/M/c/K | Dev 3 | FR-07–09, 14 | ✅ Đã tích hợp với Source/Job; test Dev 2+3 và full suite pass |
+| Queuing network mở rộng | Dev 3 | FR-19 | ⬜ Chờ xác nhận phạm vi từ giảng viên |
+| async_layer | Dev 4 | FR-10–12 | ⬜ Chưa tích hợp |
+| Analysis, replication, CI, báo cáo | Dev 4 + Test 3 | FR-15, 17 | ⬜ Chưa tích hợp |
+| CLI + configs | Dev 4 | FR-16, NFR-6 | ⬜ Chưa tích hợp |
 
 ## Câu hỏi chờ giảng viên
-- Nhóm có được sửa framework bkitevsim không? (đề xuất gửi kèm docs/CORE_CHANGES.md – đã phát hiện lỗi LadderQueue làm clock tụt lùi)
-- Phạm vi Queuing Network
-- Có bắt buộc dispatcher thật sự song song không
-- Mức độ yêu cầu dùng asyncio / LP coroutine cho mô hình
 
-Mỗi người cập nhật dòng của mình khi hoàn thành task.
+- Phạm vi queuing network.
+- Có bắt buộc dispatcher thực sự song song không.
+- Mức độ dùng asyncio/LP coroutine trong mô hình.

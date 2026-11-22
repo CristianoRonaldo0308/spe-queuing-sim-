@@ -25,6 +25,7 @@ pip install pytest ruff
 | Toàn bộ test | `python -m pytest` | `make test` |
 | Ví dụ mẫu của giảng viên | `python -m apps.synchronous_sequential_app`<br>`python -m apps.distributed_sequential_app`<br>`python -m scenarios.coroutine_network_sim` | `make samples` |
 | M/M/1 so với lý thuyết | `python -m examples.mm1_smoke` (thêm `--lam 9 --end 50000`, `--dispatcher distributed_sequential`, `--queue heap`) | `make mm1` |
+| M/M/1/K so với lý thuyết | `python -m examples.mm1k_smoke --capacity 20 --lam 18 --mu 10` | – |
 | Trace D/D/1 so tính tay | `python -m examples.trace_dd1` → `trace_dd1.csv` | `make trace` |
 | Benchmark queue | `python -m benchmarks.bench_queue` | `make bench` |
 

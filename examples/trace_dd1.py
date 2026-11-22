@@ -25,7 +25,17 @@ def run(trace_file=None, dispatcher="sequential"):
     sim = build(end_time=float("inf"), dispatcher=dispatcher, trace_file=trace_file, max_jobs=5,
                 interarrival=lambda r: 1.0, service=lambda r: 1.5)
     sim.run()
-    return sim.get_lp(SERVER_ID).records
+    # Preserve this example's public tuple format while the production model
+    # stores richer per-job dictionaries for the queueing statistics.
+    return [
+        (
+            int(record["job_id"].rsplit(":", 1)[1]),
+            record["arrival_time"],
+            record["start_time"],
+            record["departure_time"],
+        )
+        for record in sim.get_lp(SERVER_ID).records
+    ]
 
 
 if __name__ == "__main__":

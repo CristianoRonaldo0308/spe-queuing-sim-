@@ -18,11 +18,11 @@ bkitevsim/            DES core (framework của GV, đã sửa)                 
   dispatchers/          SequentialEventDispatcher, DistributedEventDispatcher
   queues/               LadderQueue, HeapEventQueue, PriorityQueue
 apps/, scenarios/     Ví dụ mẫu của giảng viên (giữ nguyên)
-models/               Source, Station(c, K), Sink, 6 preset, network              [Dev 2, Dev 3]
+models/               Job, Source, MM1, MM1K (Dev 2); Sink/multi-server/network pending (Dev 3)
 async_layer/          Điều phối bất đồng bộ, replication song song, Future        [Dev 4]
 analysis/             Công thức giải tích, replication, CI 95%, biểu đồ           [Dev 4, Test 3]
 configs/              Cấu hình thí nghiệm
-examples/             mm1_smoke, trace_dd1 – chỉ để kiểm core
+examples/             mm1_smoke (tích hợp M/M/1 chính thức), trace_dd1 (trace kiểm core)
 benchmarks/           bench_queue: LadderQueue vs heap
 tests/                116 test (pytest)
 docs/                 CORE_CHANGES, INTERFACE, ARCHITECTURE, TRACEABILITY_CORE,
@@ -35,6 +35,7 @@ docs/                 CORE_CHANGES, INTERFACE, ARCHITECTURE, TRACEABILITY_CORE,
 pip install pytest ruff
 python -m pytest                              # toàn bộ test
 python -m examples.mm1_smoke                  # M/M/1: W≈0.2, U≈0.5
+python -m examples.mm1k_smoke --capacity 20 --lam 18 --mu 10  # M/M/1/K
 python -m examples.trace_dd1                  # trace D/D/1 so với tính tay
 python -m apps.synchronous_sequential_app     # ví dụ của giảng viên
 ```

@@ -5,7 +5,7 @@ import random
 import pytest
 
 from bkitevsim.core import BkSysLogicalProcess, Simulation, SimulationOptions
-from models import Station
+from models import Job, Station
 
 
 class TraceSource(BkSysLogicalProcess):
@@ -63,7 +63,7 @@ def run_trace(engine, arrivals, durations, c=2, K=4, end_time=10):
 def test_fifo_capacity_and_hand_calculated_areas(engine):
     station, sink = run_trace(engine, [(0, "A"), (0, "B"), (1, "C"), (2, "D"), (2, "E")],
                               [3, 5, 2, 1])
-    assert sink.records == [(3, "A"), (5, "B"), (5, "C"), (6, "D")]
+    assert [(time, job.job_id) for time, job in sink.records] == [(3, "A"), (5, "B"), (5, "C"), (6, "D")]
     stats = station.get_statistics()
     for key, value in {"arrivals": 5, "blocked": 1, "completed": 4, "number_in_system": 0,
                        "L": 16 / 6, "Lq": 5 / 6, "W": 4, "Wq": 1.25,
@@ -76,11 +76,11 @@ def test_fifo_capacity_and_hand_calculated_areas(engine):
 def test_departure_before_arrival_at_capacity(engine):
     station, sink = run_trace(engine, [(0, "A"), (0, "B"), (2, "C")], [2, 2, 2], K=2)
     assert station.get_statistics()["blocked"] == 0
-    assert sink.records == [(2, "A"), (2, "B"), (4, "C")]
+    assert [(time, job.job_id) for time, job in sink.records] == [(2, "A"), (2, "B"), (4, "C")]
 
 
 def test_infinite_servers_immediate_service_and_payload_identity(engine):
-    jobs = [{"id": i} for i in range(10)]
+    jobs = [Job(str(i), 0, {"id": i}) for i in range(10)]
     station, sink = run_trace(engine, [(0, job) for job in jobs], [2] * 10, c=math.inf, K=math.inf)
     assert all(record[1] is job for record, job in zip(sink.records, jobs, strict=True))
     stats = station.get_statistics()
@@ -110,13 +110,13 @@ def test_horizon_includes_unfinished_jobs(engine):
                                       (math.inf, 5), (-math.inf, math.inf), (math.nan, 3)])
 def test_invalid_capacity(c, K):
     with pytest.raises(ValueError):
-        Station(1, c, K, 1, random.Random(1))
+        Station(1, 1, random.Random(1), c=c, K=K)
 
 
 @pytest.mark.parametrize("mu", [0, -1, math.nan, math.inf])
 def test_invalid_service_rate(mu):
     with pytest.raises(ValueError):
-        Station(1, 2, 4, mu, random.Random(1))
+        Station(1, mu, random.Random(1), c=2, K=4)
 
 
 @pytest.mark.parametrize("duration", [-1, math.nan, math.inf])

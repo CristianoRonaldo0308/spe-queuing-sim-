@@ -1,4 +1,4 @@
-"""Multi-server FIFO queueing station models."""
+"""FIFO M/M/c/K stations, including single-server Dev 2 presets."""
 from __future__ import annotations
 
 import math
@@ -6,153 +6,236 @@ from collections import deque
 from collections.abc import Callable
 from typing import Any
 
-from bkitevsim.core import BkSysLogicalProcess, Event
+from bkitevsim.core import BkSysLogicalProcess
+
+from .job import Job
+
+INFINITY = math.inf
+
+
+def preset_parameters(name: str, **parameters: Any) -> dict[str, Any]:
+    """Validate and return capacity parameters for a standard M/M queue."""
+    model = name.strip().upper().replace(" ", "").replace("∞", "INF")
+    if model == "M/M/1":
+        allowed, result = set(), {"c": 1, "K": INFINITY}
+    elif model == "M/M/1/K":
+        allowed, result = {"K"}, {"c": 1}
+    elif model == "M/M/INF":
+        allowed, result = set(), {"c": INFINITY, "K": INFINITY}
+    elif model == "M/M/N/N":
+        allowed = {"n"}
+        if "n" not in parameters:
+            raise ValueError("preset M/M/n/n requires n")
+        result = {"c": parameters["n"], "K": parameters["n"]}
+    elif model == "M/M/C":
+        allowed, result = {"c"}, {"K": INFINITY}
+    elif model == "M/M/C/K":
+        allowed, result = {"c", "K"}, {}
+    else:
+        raise ValueError(f"unknown queueing preset {name!r}")
+    unexpected, missing = set(parameters) - allowed, allowed - set(parameters)
+    if unexpected:
+        raise TypeError(f"unexpected parameter(s) for {name}: {', '.join(sorted(unexpected))}")
+    if missing:
+        raise ValueError(f"preset {name} requires {', '.join(sorted(missing))}")
+    result.update({key: value for key, value in parameters.items() if key != "n"})
+    return result
 
 
 class Station(BkSysLogicalProcess):
-    """FIFO M/M/c/K station; ``K`` counts jobs in service and waiting."""
+    """FIFO station with ``c`` parallel servers and total capacity ``K``.
 
-    ARRIVAL = "ARRIVAL"
-    DEPARTURE = "DEPARTURE"
+    ``K`` includes customers in service. ``c=inf, K=inf`` is M/M/∞ and
+    ``c=K=n`` is M/M/n/n. Departures can be forwarded to ``next_station``.
+    """
+
+    def __init__(self, lp_id: int, mu: float, rng, c: int | float = 1,
+                 K: int | float = INFINITY, service: Callable[[Any], float] | None = None,
+                 next_station: int | None = None, **_: Any) -> None:
+        super().__init__(lp_id)
+        self.c, self.K = self._validate_count("c", c, True), self._validate_count("K", K, True)
+        if self.K < self.c:
+            raise ValueError("K must be at least c (capacity includes jobs in service)")
+        if not math.isfinite(mu) or mu <= 0:
+            raise ValueError("mu must be a finite number greater than 0")
+        if rng is None and service is None:
+            raise ValueError("rng is required when service is not supplied")
+        if next_station is not None and (isinstance(next_station, bool) or not isinstance(next_station, int)
+                                         or next_station < 0):
+            raise ValueError("next_station must be a non-negative LP id or None")
+        self.mu, self.rng, self.next_station, self._service = float(mu), rng, next_station, service
+        self.waiting: deque[tuple[Job, float, dict[str, Any]]] = deque()
+        self.in_service: dict[str, tuple[Job, float, float, dict[str, Any]]] = {}
+        self.records: list[dict[str, Any]] = []
+        self.arrivals = self.accepted = self.blocked = self.departures = 0
+        self._population = 0
+        self._area_L = self._area_Lq = self._busy_server_area = 0.0
+        self._last_stat_time = 0.0
+        self._finalized = False
 
     @classmethod
     def mm_infinite(cls, lp_id: int, mu: float, rng, **kwargs: Any) -> Station:
-        """Create an M/M/∞ station: every admitted job starts immediately."""
-        return cls(lp_id, c=math.inf, K=math.inf, mu=mu, rng=rng, **kwargs)
+        return cls(lp_id, mu, rng, c=INFINITY, K=INFINITY, **kwargs)
 
     @classmethod
     def erlang_loss(cls, lp_id: int, n: int, mu: float, rng, **kwargs: Any) -> Station:
-        """Create an M/M/n/n loss station with no waiting room."""
-        return cls(lp_id, c=n, K=n, mu=mu, rng=rng, **kwargs)
+        return cls(lp_id, mu, rng, c=n, K=n, **kwargs)
 
     @classmethod
     def mmc(cls, lp_id: int, c: int, mu: float, rng, **kwargs: Any) -> Station:
-        """Create an M/M/c station with an unbounded FIFO waiting queue."""
-        return cls(lp_id, c=c, K=math.inf, mu=mu, rng=rng, **kwargs)
+        return cls(lp_id, mu, rng, c=c, K=INFINITY, **kwargs)
 
     @classmethod
     def mmck(cls, lp_id: int, c: int, K: int, mu: float, rng, **kwargs: Any) -> Station:
-        """Create an M/M/c/K station with total system capacity ``K``."""
-        return cls(lp_id, c=c, K=K, mu=mu, rng=rng, **kwargs)
-
-    def __init__(self, lp_id: int, c: int | float, K: int | float, mu: float, rng,
-                 next_station: int | None = None, service: Callable[[Any], float] | None = None,
-                 **kwargs: Any) -> None:
-        super().__init__(lp_id, **kwargs)
-        if isinstance(c, bool) or not (c == math.inf or isinstance(c, int) and c >= 1):
-            raise ValueError("c must be a positive integer or math.inf")
-        if isinstance(K, bool) or not (K == math.inf or isinstance(K, int) and K >= 1):
-            raise ValueError("K must be a positive integer or math.inf")
-        if K < c:
-            raise ValueError("K must be at least c (system capacity includes service and waiting)")
-        if not math.isfinite(mu) or mu <= 0:
-            raise ValueError("mu must be finite and positive")
-        if rng is None:
-            raise ValueError("rng is required; obtain it from Simulation.rng(name)")
-        if next_station is not None and (isinstance(next_station, bool)
-                                         or not isinstance(next_station, int) or next_station < 0):
-            raise ValueError("next_station must be a non-negative LP id or None")
-
-        self.c, self.K, self.mu, self.rng = c, K, mu, rng
-        self.next_station = next_station
-        self._service = service or (lambda random_stream: random_stream.expovariate(self.mu))
-        self._queue: deque[tuple[Any, float]] = deque()
-        self._busy = 0
-        self._area_L = self._area_Lq = self._busy_area = 0.0
-        self._last_time = 0.0
-        self._arrivals = self._admitted = self._blocked = self._completed = 0
-        self._sum_W = self._sum_Wq = 0.0
-        self._closed = False
+        return cls(lp_id, mu, rng, c=c, K=K, **kwargs)
 
     def initialize(self) -> None:
-        """Arrivals are sent by a Source LP."""
+        pass
 
     @property
     def number_in_system(self) -> int:
-        """Current jobs receiving service or waiting in FIFO order."""
-        return self._busy + len(self._queue)
+        return self._population
 
     @property
     def busy_servers(self) -> int:
-        """Current number of busy servers."""
-        return self._busy
+        return len(self.in_service)
 
-    def handle_event(self, event: Event) -> None:
-        """Admit arrivals or complete service, preserving FIFO order."""
-        self._update_areas()
-        if event.event_type == self.ARRIVAL:
+    def handle_event(self, event) -> None:
+        if event.event_type == "ARRIVAL":
             self._handle_arrival(event.payload)
-        elif event.event_type == self.DEPARTURE:
+        elif event.event_type == "DEPARTURE":
             self._handle_departure(event.payload)
         else:
-            raise ValueError(f"Station {self.lp_id} received unsupported event {event.event_type!r}")
+            raise ValueError(f"Station LP {self.lp_id} cannot handle {event.event_type!r}")
 
-    def _update_areas(self) -> None:
-        elapsed = self.now - self._last_time
-        if elapsed < 0:
-            raise RuntimeError("station time moved backwards")
-        self._area_L += (self._busy + len(self._queue)) * elapsed
-        self._area_Lq += len(self._queue) * elapsed
-        self._busy_area += self._busy * elapsed
-        self._last_time = self.now
-
-    def _handle_arrival(self, job: Any) -> None:
-        self._arrivals += 1
-        if self.number_in_system >= self.K:
-            self._blocked += 1
+    def _handle_arrival(self, payload: Any) -> None:
+        job = self._coerce_job(payload)
+        self._advance_areas()
+        self.arrivals += 1
+        if self._population >= self.K:
+            self.blocked += 1
+            self.records.append(self._record(job, "blocked"))
             return
-        self._admitted += 1
-        if self._busy < self.c:
-            self._start_service(job, self.now)
+        self.accepted += 1
+        record = self._record(job, "in_system")
+        self.records.append(record)
+        self._population += 1
+        if len(self.in_service) < self.c:
+            self._start_service(job, self.now, record)
         else:
-            self._queue.append((job, self.now))
+            self.waiting.append((job, self.now, record))
 
-    def _start_service(self, job: Any, arrival_time: float) -> None:
-        duration = self._service(self.rng)
-        if not math.isfinite(duration) or duration < 0:
-            raise ValueError(f"service time must be finite and non-negative, got {duration}")
-        self._busy += 1
-        payload = {"job": job, "arrival_time": arrival_time, "service_start": self.now}
-        self.schedule(duration, self.DEPARTURE, payload=payload, priority=0)
-
-    def _handle_departure(self, payload: dict[str, Any]) -> None:
-        if self._busy < 1:
-            raise RuntimeError("departure received while no server is busy")
-        self._completed += 1
-        self._sum_W += self.now - payload["arrival_time"]
-        self._sum_Wq += payload["service_start"] - payload["arrival_time"]
+    def _handle_departure(self, payload: Any) -> None:
+        job = self._coerce_job(payload)
+        if job.job_id not in self.in_service:
+            raise ValueError(f"departure for job {job.job_id!r} that is not in service")
+        self._advance_areas()
+        active, arrival, start, record = self.in_service.pop(job.job_id)
+        self.departures += 1
+        self._population -= 1
+        record.update(start_time=start, departure_time=self.now, waiting_time=start - arrival,
+                      response_time=self.now - arrival, outcome="departed")
         if self.next_station is not None:
-            self.schedule(0.0, self.ARRIVAL, receiver_id=self.next_station,
-                          payload=payload["job"], priority=1)
-        # Release the finishing server before assigning the next waiting job.
-        self._busy -= 1
-        if self._queue:
-            job, arrival_time = self._queue.popleft()
-            self._start_service(job, arrival_time)
+            self.schedule(0.0, "ARRIVAL", receiver_id=self.next_station, payload=active, priority=1)
+        if self.waiting:
+            next_job, next_arrival, next_record = self.waiting.popleft()
+            self._start_service(next_job, next_arrival, next_record)
+
+    def _record(self, job: Job, outcome: str) -> dict[str, Any]:
+        return {"job_id": job.job_id, "created_at": job.created_at, "data": job.data,
+                "arrival_time": self.now, "start_time": None, "departure_time": None,
+                "waiting_time": None, "response_time": None, "outcome": outcome}
+
+    def _start_service(self, job: Job, arrival: float, record: dict[str, Any]) -> None:
+        start = self.now
+        record["start_time"] = start
+        self.in_service[job.job_id] = (job, arrival, start, record)
+        self.schedule(self._sample_service(), "DEPARTURE", payload=job, priority=0)
+
+    def _sample_service(self) -> float:
+        delay = self._service(self.rng) if self._service else self.rng.expovariate(self.mu)
+        if not math.isfinite(delay) or delay < 0:
+            raise ValueError(f"service sampler must return a finite non-negative delay, got {delay}")
+        return float(delay)
+
+    def _advance_areas(self) -> None:
+        elapsed = self.now - self._last_stat_time
+        if elapsed < 0:
+            raise RuntimeError("station statistics cannot move backwards in virtual time")
+        self._area_L += self._population * elapsed
+        self._area_Lq += len(self.waiting) * elapsed
+        self._busy_server_area += len(self.in_service) * elapsed
+        self._last_stat_time = self.now
 
     def finalize(self) -> None:
-        """Close time-weighted statistics at simulation end."""
-        if not self._closed:
-            self._update_areas()
-            self._closed = True
+        if not self._finalized:
+            self._advance_areas()
+            self._finalized = True
 
     def get_statistics(self) -> dict[str, Any]:
-        """Return counters and time/customer averages for this station."""
-        horizon = self._last_time
-        return {
-            "lp_id": self.lp_id, "c": self.c, "K": self.K,
-            "arrivals": self._arrivals, "admitted": self._admitted,
-            "blocked": self._blocked, "completed": self._completed,
-            "number_in_system": self.number_in_system,
-            "queue_length": len(self._queue), "busy_servers": self._busy,
-            "blocking_probability": self._blocked / self._arrivals if self._arrivals else 0.0,
-            "throughput": self._completed / horizon if horizon > 0 else 0.0,
-            "L": self._area_L / horizon if horizon > 0 else 0.0,
-            "Lq": self._area_Lq / horizon if horizon > 0 else 0.0,
-            "W": self._sum_W / self._completed if self._completed else 0.0,
-            "Wq": self._sum_Wq / self._completed if self._completed else 0.0,
-            "utilization": self._busy_area / (self.c * horizon)
-            if horizon > 0 and math.isfinite(self.c) else None,
-            "mean_busy_servers": self._busy_area / horizon if horizon > 0 else 0.0,
-            "busy_area": self._busy_area, "observation_time": horizon,
-        }
+        duration = self.now
+        departed = [r for r in self.records if r["response_time"] is not None]
+        probability = self.blocked / self.arrivals if self.arrivals else 0.0
+        utilization = self._busy_server_area / (self.c * duration) if duration and math.isfinite(self.c) else None
+        return {"arrivals": self.arrivals, "accepted": self.accepted, "admitted": self.accepted,
+                "blocked": self.blocked, "departures": self.departures, "completed": self.departures,
+                "in_system": self._population, "number_in_system": self._population,
+                "queue_length": len(self.waiting), "busy_servers": len(self.in_service),
+                "P_block": probability, "blocking_probability": probability,
+                "throughput": self.departures / duration if duration else 0.0,
+                "W": sum(r["response_time"] for r in departed) / len(departed) if departed else None,
+                "Wq": sum(r["waiting_time"] for r in departed) / len(departed) if departed else None,
+                "L": self._area_L / duration if duration else 0.0,
+                "Lq": self._area_Lq / duration if duration else 0.0,
+                "busy_server_area": self._busy_server_area,
+                "mean_busy_servers": self._busy_server_area / duration if duration else 0.0,
+                "U": utilization, "utilization": utilization, "observation_time": duration,
+                "records": [r.copy() for r in self.records]}
+
+    def _coerce_job(self, payload: Any) -> Job:
+        if isinstance(payload, Job):
+            return payload
+        if payload is None:
+            raise ValueError("ARRIVAL/DEPARTURE payload must be a Job or non-None job id")
+        return Job(job_id=str(payload), created_at=self.now, data=payload)
+
+    @staticmethod
+    def _validate_count(name: str, value: int | float, allow_infinity: bool) -> int | float:
+        if allow_infinity and isinstance(value, (int, float)) and math.isinf(value) and value > 0:
+            return INFINITY
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ValueError(f"{name} must be a positive integer" + (" or infinity" if allow_infinity else ""))
+        return value
+
+
+class MM1(Station):
+    def __init__(self, lp_id: int, mu: float, rng, service=None, **kwargs: Any) -> None:
+        super().__init__(lp_id, mu, rng, c=1, K=INFINITY, service=service, **kwargs)
+
+
+class MM1K(Station):
+    def __init__(self, lp_id: int, mu: float, rng, K: int, service=None, **kwargs: Any) -> None:
+        super().__init__(lp_id, mu, rng, c=1, K=K, service=service, **kwargs)
+
+
+class MMInfinity(Station):
+    def __init__(self, lp_id: int, mu: float, rng, service=None, **kwargs: Any) -> None:
+        super().__init__(lp_id, mu, rng, c=INFINITY, K=INFINITY, service=service, **kwargs)
+
+
+class MMNN(Station):
+    def __init__(self, lp_id: int, mu: float, rng, n: int, service=None, **kwargs: Any) -> None:
+        super().__init__(lp_id, mu, rng, c=n, K=n, service=service, **kwargs)
+
+
+class MMC(Station):
+    def __init__(self, lp_id: int, mu: float, rng, c: int, service=None, **kwargs: Any) -> None:
+        super().__init__(lp_id, mu, rng, c=c, K=INFINITY, service=service, **kwargs)
+
+
+class MMCK(Station):
+    def __init__(self, lp_id: int, mu: float, rng, c: int, K: int, service=None, **kwargs: Any) -> None:
+        super().__init__(lp_id, mu, rng, c=c, K=K, service=service, **kwargs)
+
+
+Server = Station

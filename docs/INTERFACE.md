@@ -1,106 +1,142 @@
-# Hợp đồng interface DES core (đề xuất v0.2 – cần Design 2 và Dev 2/3/4 chốt)
+# Interface mô hình hàng đợi (v0.3)
 
-DES core là framework **bkitevsim** của giảng viên (đã sửa lỗi, xem `CORE_CHANGES.md`).
-Mọi mô hình kế thừa lớp của framework; **không** viết lại Event/Queue/Dispatcher.
-Thay đổi interface phải thống nhất trước (quy định mục 5 của bản phân công).
+Tài liệu này mô tả API đang được hiện thực trong `models/` và phần ghép nối với
+DES core `bkitevsim`. Event, queue, dispatcher và clock thuộc core; mô hình chỉ
+kế thừa LP và gửi/nhận event qua API của framework.
 
-## 1. Event (FR-01)
+> **Trạng thái phối hợp:** phần Source, Job và single-server hiện đã có mã và
+> test. Các quy ước có thể ảnh hưởng tới mạng hàng đợi hoặc async completion
+> được đánh dấu **Cần Dev 3/4 xác nhận** ở mục 7.
 
-```python
-from bkitevsim.core import Event
-Event(timestamp, sender_id, receiver_id, event_type, payload=None, priority=0)
-```
-
-| Trường | Kiểu | Ghi chú |
-|---|---|---|
-| `timestamp` | float | ≥ 0, không NaN; `inf` hợp lệ |
-| `sender_id`, `receiver_id` | int ≥ 0 | id LP; receiver phải tồn tại (mặc định `strict=True`) |
-| `event_type` | str | quy ước tên ở mục 4 |
-| `payload` | bất kỳ | đề xuất: job id (int) hoặc object `Job` |
-| `priority` | int | số nhỏ xử lý trước khi trùng timestamp |
-| `event_id` | str | uuid tự sinh |
-
-Thứ tự xử lý: **(timestamp, priority, thứ tự lập lịch)**, giống nhau ở mọi dispatcher và queue.
-
-## 2. LP đồng bộ – thứ Dev 2/3 dùng cho mô hình hàng đợi
+## 1. Các lớp mô hình đã có
 
 ```python
-from bkitevsim.core import BkSysLogicalProcess
-
-class Station(BkSysLogicalProcess):
-    def __init__(self, lp_id, c, K, mu, rng, **kw):   # nhận tham số qua Simulation.create_lp
-        super().__init__(lp_id)
-        ...
-    def initialize(self): ...                          # BẮT BUỘC (abstract) – có thể để trống
-    def handle_event(self, event): ...                 # BẮT BUỘC
-    def finalize(self): ...                            # tùy chọn – self.now = thời điểm kết thúc
-    def get_statistics(self) -> dict: ...              # tùy chọn – Simulation.get_statistics() gom lại
+from models import Job, MM1, MM1K, Source
 ```
 
-Tiện ích có sẵn:
-- `self.now`: thời gian ảo hiện tại (dispatcher đặt trước mỗi `handle_event`).
-- `self.schedule(delay, event_type, receiver_id=None, payload=None, priority=0)`: tạo và gửi event
-  tại `now + delay`, mặc định gửi cho chính mình. Nên dùng thay vì tự tạo `Event(...)`.
-- `self.send_event(event)`: gửi event tự tạo.
+| Thành phần | Vai trò |
+|---|---|
+| `Job` | Record bất biến: `job_id: str`, `created_at: float`, `data: Any`. |
+| `Source` | Sinh interarrival mũ theo `lam`, phát `ARRIVAL` tới LP đích. |
+| `MM1` | Một server FIFO, sức chứa không giới hạn (`K = inf`). |
+| `MM1K` | Một server FIFO, sức chứa tổng hữu hạn `K`. `K` gồm job đang phục vụ. |
+| `Station` / `Server` | Logic dùng chung của single-server; nhận `K`, nhưng từ chối `c != 1`. |
 
-### Được làm
-- Lấy RNG từ `Simulation.rng(name)` rồi truyền vào LP qua tham số khởi tạo:
-  `sim.create_lp(1, "Station", ..., rng=sim.rng("service"))`.
-  Mỗi tên là một stream độc lập, xác định từ `(seed, tên)`. Trong network: `"service:<lp_id>"`, `"routing"`.
+Các mô hình nhiều server (`M/M/∞`, `M/M/n/n`, `M/M/c`, `M/M/c/K`) thuộc
+phạm vi Dev 3, chưa được `Station` của Dev 2 hỗ trợ.
 
-### Không được làm
-- `import random` toàn cục, `random.seed()`, `time.time()`, `asyncio.sleep(service_time)`.
-- Tự sửa `local_virt_time` (trừ `elapse_virt_time` theo cách framework cho phép).
-- Lập lịch vào quá khứ (→ `CausalityError`).
-- Import code mô hình từ trong `bkitevsim/` (NFR-5).
+## 2. Job, payload và event của Dev 2
 
-## 3. Chạy mô phỏng – thứ Dev 4 dùng
+`Source` tạo job với mã duy nhất theo source và bộ đếm, ví dụ `"0:12"`:
+
+```python
+Job(job_id="0:12", created_at=2.5, data=None)
+```
+
+`data` giữ metadata tùy chọn của request. `Source` có thể tạo metadata bằng
+`job_data(sequence_number)`. Payload của event `ARRIVAL` là object `Job`.
+Single-server vẫn nhận payload là một job id không-None để tương thích với
+ví dụ cũ; trong trường hợp đó LP tạo `Job` tại thời điểm đến.
+
+| Event | Nguồn → đích | Payload | Priority |
+|---|---|---|---:|
+| `GENERATE` | Source → chính Source | Không dùng | 0 |
+| `ARRIVAL` | Source → Server | `Job` | 1 |
+| `DEPARTURE` | Server → chính Server | `Job` | 0 |
+
+`GENERATE` lấy mẫu interarrival tiếp theo, tạo job và gửi `ARRIVAL` tại cùng
+thời điểm ảo. Server bắt đầu service trực tiếp trong handler của `ARRIVAL` hoặc
+khi một job chờ được lấy khỏi FIFO sau `DEPARTURE`; server lập lịch `DEPARTURE`
+sau một service time mũ. Mã hiện tại **không phát event `START_SERVICE` riêng**.
+
+Event được sắp theo `(timestamp, priority, thứ tự lập lịch)`. Vì vậy `DEPARTURE`
+priority 0 được xử lý trước `ARRIVAL` priority 1 nếu cùng timestamp.
+
+## 3. Record và thống kê của Server
+
+Mỗi job đến tạo một record trong `Station.records`. Các trường:
+
+| Trường | Ý nghĩa |
+|---|---|
+| `job_id`, `data` | Định danh và metadata của job. |
+| `created_at` | Thời điểm Source tạo job. |
+| `arrival_time` | Thời điểm job đến server này. |
+| `start_time` | Bắt đầu service; `None` nếu còn chờ hoặc bị block. |
+| `departure_time` | Hoàn tất/rời server; `None` nếu chưa rời hoặc bị block. |
+| `waiting_time` | `start_time - arrival_time`; được điền khi departure. |
+| `response_time` | `departure_time - arrival_time`; được điền khi departure. |
+| `outcome` | `in_system`, `departed` hoặc `blocked`. |
+
+Record được cập nhật từ `in_system` sang `departed` khi job hoàn tất. Job đến
+khi tổng số job trong hệ thống đã bằng `K` được ghi ngay với `outcome="blocked"`.
+
+`get_statistics()` trả về:
+
+| Key | Định nghĩa |
+|---|---|
+| `arrivals`, `accepted`, `blocked`, `departures`, `in_system` | Bộ đếm luồng job. |
+| `P_block` | `blocked / arrivals`; bằng 0 nếu chưa có arrival. |
+| `W`, `Wq` | Trung bình response/wait của các job đã departure. `None` nếu chưa có job hoàn tất. |
+| `L`, `Lq` | Số job trung bình theo thời gian trong hệ thống/hàng chờ. |
+| `busy_server_area` | Tích phân số server bận theo thời gian; bằng busy-time với single-server. |
+| `mean_busy_servers` | Busy-server area chia cho thời gian mô phỏng. |
+| `U` | Busy-server area chia cho thời gian mô phỏng; single-server nên bằng busy-time / duration. |
+| `records` | Bản sao các record theo job. |
+
+Các tích phân `L`, `Lq`, busy-server area tính từ thời điểm 0 đến `self.now`
+khi mô phỏng kết thúc. Nếu event queue cạn trước `end_time`, core có thể kết
+thúc tại thời điểm event cuối; muốn đo tới `end_time`, cần còn event tương lai
+để dispatcher tiến clock tới horizon. Warm-up/reset thống kê hiện chưa được
+tích hợp vào LP này.
+
+## 4. Cấu hình và chạy bằng Simulation
+
+Mỗi replication tạo một `Simulation` mới và các RNG stream riêng theo tên:
 
 ```python
 from bkitevsim.core import Simulation, SimulationOptions
+from models import MM1, MM1K, Source
 
-opts = SimulationOptions(
-    end_time=10_000.0,
-    dispatcher="sequential",         # hoặc "distributed_sequential"
-    queue="ladder",                  # hoặc "heap"
-    bucket_width=0.1,
-    seed=1,                          # replication r -> seed=r
-    strict=True,
-    trace_file=None,                 # "trace.csv" để ghi trace (FR-18)
-)
-sim = Simulation(opts, models={"Source": Source, "Station": Station, "Sink": Sink})
-sim.create_lp(0, "Source", lam=9.0, target=1, rng=sim.rng("arrival"))
-sim.create_lp(1, "Station", c=2, K=20, mu=10.0, rng=sim.rng("service"))
-stats = sim.run()                    # mỗi Simulation chỉ run() một lần = 1 replication
+options = SimulationOptions(end_time=10_000.0, seed=1, queue="heap")
+sim = Simulation(options, models={"Source": Source, "MM1": MM1})
+sim.create_lp(0, "Source", lam=5.0, target=1, rng=sim.rng("arrival"))
+sim.create_lp(1, "MM1", mu=10.0, rng=sim.rng("service"))
+run_stats = sim.run()
 per_lp = sim.get_statistics()["lp_statistics"]
+mm1_stats = per_lp[1]
 ```
 
-`stats` gồm: `events_processed`, `events_dropped`, `final_time`, `wall_time`.
+Với M/M/1/K, đăng ký `MM1K` và truyền `K`:
 
-## 4. Quy ước tên event (đề xuất)
+```python
+sim = Simulation(options, models={"Source": Source, "MM1K": MM1K})
+sim.create_lp(0, "Source", lam=18.0, target=1, rng=sim.rng("arrival"))
+sim.create_lp(1, "MM1K", K=20, mu=10.0, rng=sim.rng("service"))
+```
 
-| event_type | Gửi từ → tới | priority |
-|---|---|---|
-| `GENERATE` | Source → chính nó | 0 |
-| `ARRIVAL` | Source/Station → Station | 1 |
-| `DEPARTURE` | Station → chính nó (hết phục vụ) | 0 |
-| `ROUTE` / `ARRIVAL` | Station → Station kế (network) | 1 |
-| `WARMUP_END` | Dev 4 → mọi LP (nếu chọn reset thống kê bằng event) | -1 |
+`Source` nhận `max_jobs` tùy chọn để dừng sinh sau số job đã định; mặc định
+nguồn tiếp tục sinh đến khi dispatcher chạm điều kiện kết thúc mô phỏng. Để tạo
+trace xác định, có thể truyền `interarrival(rng)` cho `Source` và `service(rng)`
+cho server. Các sampler này thay phân phối mặc định, chỉ dùng cho kiểm thử/trace.
 
-DEPARTURE có priority nhỏ hơn ARRIVAL → khi trùng thời điểm, job rời trước, job đến thấy server rảnh.
+## 5. API LP và quy tắc dùng core
 
-## 5. LP coroutine – cho phần async của Dev 4
+- LP kế thừa `BkSysLogicalProcess`, cài `initialize()` và `handle_event(event)`.
+- `self.now` là virtual time tại event hiện tại; dùng `self.schedule(delay, ...)`
+  để lập lịch, không tăng clock bằng wall time.
+- RNG mô hình lấy từ `Simulation.rng(name)`; không dùng RNG global.
+- Không lập lịch event vào quá khứ, không dùng `asyncio.sleep(service_time)`.
+- `Simulation.run()` một lần cho mỗi replication. Lấy thống kê LP qua
+  `sim.get_statistics()["lp_statistics"][lp_id]` sau khi chạy.
+- `trace_file` trong `SimulationOptions` bật CSV trace event của core.
 
-`BkSysCoLogicalProcess` + `BkSysCoEventLoop` (tự chọn khi có LP coroutine):
-`await self.advance_time(dt)`, `await self.wait_until(t)`, `await self.wait_for(type, timeout=vt)`,
-`await self.wait_for_multiple([...], timeout=vt)`. **Timeout là thời gian ảo.**
-Mọi thời gian chờ do scheduler điều khiển; không dùng `asyncio.sleep(x>0)` trong LP.
+## 6. Async và network
 
-Gợi ý cho Dev 4: replication chạy song song bằng `asyncio.TaskGroup` / `asyncio.gather` ở tầng ngoài
-(mỗi task tạo `Simulation` riêng với seed riêng, chạy trong `asyncio.to_thread` hoặc process pool),
-còn Future/completion notification dùng `BkSysCoEventLoop.create_future()` bên trong mô hình.
+LP hàng đợi Dev 2 hiện là LP đồng bộ. Async scheduler/Future và lifecycle thuộc
+Dev 4; network/routing thuộc Dev 3. Khi nối nhiều server, payload `Job` có thể
+giữ `created_at` gốc trong khi mỗi station ghi `arrival_time` cục bộ.
 
-## 6. Điểm cần chốt trong buổi họp
+## 7. Cần Dev 3/4 xác nhận
 
 Bản hiện thực Dev 3: `models.Station` sử dụng interface LP đồng bộ ở mục 2.
 Contract payload, thống kê, 4 preset và lệnh kiểm thử độc lập được mô tả tại
