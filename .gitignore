@@ -13,3 +13,5 @@ dist/
 results/
 *.csv
 !tests/data/*.csv
+/docs/*.pdf
+/docs/*.txt
