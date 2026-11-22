@@ -4,14 +4,14 @@ Tài liệu này mô tả API đang được hiện thực trong `models/` và p
 DES core `bkitevsim`. Event, queue, dispatcher và clock thuộc core; mô hình chỉ
 kế thừa LP và gửi/nhận event qua API của framework.
 
-> **Trạng thái phối hợp:** phần Source, Job và single-server hiện đã có mã và
-> test. Các quy ước có thể ảnh hưởng tới mạng hàng đợi hoặc async completion
-> được đánh dấu **Cần Dev 3/4 xác nhận** ở mục 7.
+> **Trạng thái phối hợp:** Source, Job và các mô hình single/multi-server đã
+> được tích hợp. Async completion, warm-up và mạng định tuyến tổng quát vẫn
+> cần Dev 4 và nhóm thống nhất thêm.
 
 ## 1. Các lớp mô hình đã có
 
 ```python
-from models import Job, MM1, MM1K, Source
+from models import Job, MM1, MM1K, MMInfinity, MMNN, MMC, MMCK, Source
 ```
 
 | Thành phần | Vai trò |
@@ -20,10 +20,11 @@ from models import Job, MM1, MM1K, Source
 | `Source` | Sinh interarrival mũ theo `lam`, phát `ARRIVAL` tới LP đích. |
 | `MM1` | Một server FIFO, sức chứa không giới hạn (`K = inf`). |
 | `MM1K` | Một server FIFO, sức chứa tổng hữu hạn `K`. `K` gồm job đang phục vụ. |
-| `Station` / `Server` | Logic dùng chung của single-server; nhận `K`, nhưng từ chối `c != 1`. |
+| `Station` / `Server` | Logic FIFO dùng chung với `c` server và tổng sức chứa `K`. |
+| `MMInfinity`, `MMNN`, `MMC`, `MMCK` | Preset lần lượt cho M/M/∞, M/M/n/n, M/M/c, M/M/c/K. |
 
-Các mô hình nhiều server (`M/M/∞`, `M/M/n/n`, `M/M/c`, `M/M/c/K`) thuộc
-phạm vi Dev 3, chưa được `Station` của Dev 2 hỗ trợ.
+`K` luôn gồm cả job đang phục vụ. Station có thể gửi Job đã hoàn tất sang
+`next_station` bằng event `ARRIVAL` cùng timestamp, phục vụ network tuyến tính.
 
 ## 2. Job, payload và event của Dev 2
 
