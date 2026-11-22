@@ -1,0 +1,10 @@
+{
+  "model": "mm1k",
+  "lam": 8.0,
+  "mu": 10.0,
+  "capacity": 4,
+  "end_time": 2000.0,
+  "seeds": [42],
+  "dispatcher": "sequential",
+  "queue": "ladder"
+}

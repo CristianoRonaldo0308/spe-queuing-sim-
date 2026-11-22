@@ -18,13 +18,13 @@ bkitevsim/            DES core (framework của GV, đã sửa)                 
   dispatchers/          SequentialEventDispatcher, DistributedEventDispatcher
   queues/               LadderQueue, HeapEventQueue, PriorityQueue
 apps/, scenarios/     Ví dụ mẫu của giảng viên (giữ nguyên)
-models/               Job, Source, MM1, MM1K (Dev 2); Sink/multi-server/network pending (Dev 3)
+models/               Job, Source, Sink, Station; 6 mô hình single/multi-server (Dev 2/3)
 async_layer/          Điều phối bất đồng bộ, replication song song, Future        [Dev 4]
 analysis/             Công thức giải tích, replication, CI 95%, biểu đồ           [Dev 4, Test 3]
 configs/              Cấu hình thí nghiệm
 examples/             mm1_smoke (tích hợp M/M/1 chính thức), trace_dd1 (trace kiểm core)
 benchmarks/           bench_queue: LadderQueue vs heap
-tests/                116 test (pytest)
+tests/                Test core, single/multi-server, Sink và tích hợp CLI (pytest)
 docs/                 CORE_CHANGES, INTERFACE, ARCHITECTURE, TRACEABILITY_CORE,
                       USER_MANUAL_CORE, KNOWN_ISSUES, patches/
 ```
@@ -37,9 +37,24 @@ python -m pytest                              # toàn bộ test
 python -m examples.mm1_smoke                  # M/M/1: W≈0.2, U≈0.5
 python -m examples.mm1k_smoke --capacity 20 --lam 18 --mu 10  # M/M/1/K
 python -m examples.trace_dd1                  # trace D/D/1 so với tính tay
+python -m analysis configs/mm_c_k.json         # Source → M/M/3/6 → Sink
+python -m analysis configs/mm_inf.json         # M/M/∞
+python -m analysis configs/mm_n_n.json          # M/M/3/3
+python -m analysis configs/mm_c.json            # M/M/3
 python -m apps.synchronous_sequential_app     # ví dụ của giảng viên
 ```
 Có `make` (Linux/macOS/Git Bash): `make help`.
+
+CLI giữ cấu hình `mm1_smoke`, `mm1`, `mm1k` (`capacity`) và thêm `mm_inf`,
+`mm_n_n` (`n`), `mm_c` (`c`), `mm_c_k` (`c`, `K`). `mu` là tốc độ mỗi server;
+`K` tính cả job đang phục vụ. M/M/c vô hạn hàng chờ cần `lam < c*mu` để đối chiếu
+lý thuyết dừng. Mô hình hữu hạn cho phép quá tải. Cài `scipy` khi dùng nhiều seed
+để tính CI 95%; đặt `workers > 1` để điều phối replication qua thread.
+
+Mỗi lần chạy xuất `metrics` tại station và `sink_metrics` end-to-end.
+`U` của M/M/∞ là `null`. `summary_notes` báo chỉ số không xác định hoặc thiếu mẫu;
+summary dùng những replication có dữ liệu theo API Dev 4. Chưa loại warm-up.
+Demo Future hiện vẫn độc lập, chưa gắn completion của Station vào Future.
 
 ## Tài liệu
 - Viết mô hình mới: `docs/INTERFACE.md`, `docs/USER_MANUAL_CORE.md`

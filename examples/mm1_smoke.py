@@ -14,6 +14,7 @@ import math
 from bkitevsim.core import Simulation
 
 from ._single_server import SERVER_ID, build_simulation, print_metric, theoretical_mm1
+from ._single_server import SOURCE_ID as SOURCE_ID
 
 
 def build(

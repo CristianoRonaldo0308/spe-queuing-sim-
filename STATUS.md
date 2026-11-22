@@ -1,18 +1,18 @@
-# Tiến độ dự án (cập nhật: 22/11/2026)
+# Tiến độ dự án
 
-| Module | Phụ trách | FR | Trạng thái |
-|---|---|---|---|
-| DES core = bkitevsim | Dev 1 | FR-01–05, 13, 18, 20 | ✅ Hoàn thành thay đổi core |
-| Interface core + queue models | Dev 1, Design 2, Dev 2/3/4 | FR-01–09, 14 | 🟡 v0.3; Dev 3 đã xác nhận Job/payload, event và record per-visit |
-| Source, M/M/1, M/M/1/K | Dev 2 | FR-06–08, 14 | ✅ Đã tích hợp: Job, Source, record/thống kê và test single-server |
-| M/M/∞, M/M/n/n, M/M/c, M/M/c/K | Dev 3 | FR-07–09, 14 | ✅ Đã tích hợp với Source/Job; test Dev 2+3 và full suite pass |
-| Queuing network mở rộng | Dev 3 | FR-19 | ⬜ Chờ xác nhận phạm vi từ giảng viên |
-| async_layer | Dev 4 | FR-10–12 | ⬜ Chưa tích hợp |
-| Analysis, replication, CI, báo cáo | Dev 4 + Test 3 | FR-15, 17 | ⬜ Chưa tích hợp |
-| CLI + configs | Dev 4 | FR-16, NFR-6 | ⬜ Chưa tích hợp |
+| Module | Phụ trách | Trạng thái |
+|---|---|---|
+| DES core | Dev 1 | Đã có core, kiểm thử và ví dụ hồi quy |
+| Source, Job, M/M/1, M/M/1/K | Dev 2 | Đã tích hợp với Station dùng chung |
+| M/M/∞, M/M/n/n, M/M/c, M/M/c/K, Sink | Dev 3 | Đã tích hợp Source → Station → Sink và CLI JSON |
+| CLI, replication, CI 95% | Dev 4 + Dev 3 | Hỗ trợ cả sáu loại mô hình; giữ cấu hình single-server cũ |
+| Async Future/deadline | Dev 4 | Có demo độc lập; chưa nối Future với completion của Station |
+| Warm-up, báo cáo thí nghiệm | Dev 4 + Test 3 | Còn cần hoàn thiện |
+| Network tổng quát | Nhóm | Chờ xác nhận phạm vi; hiện có next_station cố định |
 
-## Câu hỏi chờ giảng viên
+## Phối hợp còn lại
 
-- Phạm vi queuing network.
-- Có bắt buộc dispatcher thực sự song song không.
-- Mức độ dùng asyncio/LP coroutine trong mô hình.
+- Station là LP đồng bộ; adapter async cần thống nhất với Dev 4.
+- Thống kê hiện tính từ thời gian 0; chưa loại warm-up.
+- CI dùng các replication có số liệu, summary_notes báo số replication thiếu.
+- Xác nhận phạm vi network và yêu cầu dispatcher song song với giảng viên.

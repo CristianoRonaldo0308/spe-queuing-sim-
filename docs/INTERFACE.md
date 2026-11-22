@@ -11,13 +11,14 @@ kế thừa LP và gửi/nhận event qua API của framework.
 ## 1. Các lớp mô hình đã có
 
 ```python
-from models import Job, MM1, MM1K, MMInfinity, MMNN, MMC, MMCK, Source
+from models import Job, MM1, MM1K, MMInfinity, MMNN, MMC, MMCK, Source, Sink
 ```
 
 | Thành phần | Vai trò |
 |---|---|
 | `Job` | Record bất biến: `job_id: str`, `created_at: float`, `data: Any`. |
 | `Source` | Sinh interarrival mũ theo `lam`, phát `ARRIVAL` tới LP đích. |
+| `Sink` | Nhận `ARRIVAL(Job)`, lưu completion và response time tính từ `Job.created_at`. |
 | `MM1` | Một server FIFO, sức chứa không giới hạn (`K = inf`). |
 | `MM1K` | Một server FIFO, sức chứa tổng hữu hạn `K`. `K` gồm job đang phục vụ. |
 | `Station` / `Server` | Logic FIFO dùng chung với `c` server và tổng sức chứa `K`. |
