@@ -1,4 +1,4 @@
-"""Run a single-server queue experiment from a JSON configuration (FR-16)."""
+"""Run a single/multi-server queue experiment from JSON (FR-07, FR-16)."""
 
 import argparse
 import asyncio
@@ -6,17 +6,15 @@ import json
 import math
 from pathlib import Path
 
+from analysis.queue_models import build_queue, consume_model_parameters, stationary_metrics
 from analysis.replications import run_replications, summarize
-from examples._single_server import SERVER_ID, build_simulation, theoretical_mm1, theoretical_mm1k
 
 
 def run_experiment(config: dict) -> dict:
-    """Compare replication metrics with steady-state single-server theory."""
+    """Compare queue replication metrics with steady-state theory."""
     config = config.copy()
     model = config.pop("model", "mm1_smoke")
-    if model not in ("mm1_smoke", "mm1", "mm1k"):
-        raise ValueError("model must be mm1_smoke, mm1 or mm1k")
-    capacity = config.pop("capacity") if model == "mm1k" else None
+    capacities, model_parameters = consume_model_parameters(model, config)
     lam = config.pop("lam")
     mu = config.pop("mu")
     end_time = config.pop("end_time")
@@ -32,12 +30,7 @@ def run_experiment(config: dict) -> dict:
         raise ValueError("lam, mu, end_time and bucket_width must be finite numbers")
     if min(lam, mu, end_time, bucket_width) <= 0:
         raise ValueError("lam, mu, end_time and bucket_width must be positive")
-    if model == "mm1k":
-        theory = theoretical_mm1k(lam, mu, capacity)
-    else:
-        theory = theoretical_mm1(lam, mu)
-        if theory is None:
-            raise ValueError("steady-state M/M/1 requires lam < mu")
+    theory = stationary_metrics(lam, mu, **capacities)
     if not isinstance(seeds, list) or not seeds or any(type(seed) is not int for seed in seeds):
         raise ValueError("seeds must be a non-empty list of integers")
     if len(set(seeds)) != len(seeds):
@@ -50,8 +43,8 @@ def run_experiment(config: dict) -> dict:
         raise ValueError("queue must be ladder or heap")
 
     def run_once(seed: int) -> dict:
-        sim = build_simulation(
-            model="mm1k" if model == "mm1k" else "mm1",
+        sim = build_queue(
+            capacities=capacities,
             lam=lam,
             mu=mu,
             end_time=end_time,
@@ -59,11 +52,12 @@ def run_experiment(config: dict) -> dict:
             dispatcher=dispatcher,
             queue=queue,
             bucket_width=bucket_width,
-            capacity=capacity,
         )
         sim.run()
-        metrics = sim.get_statistics()["lp_statistics"][SERVER_ID]
-        return {"seed": seed, "metrics": {key: value for key, value in metrics.items() if key != "records"}}
+        per_lp = sim.get_statistics()["lp_statistics"]
+        return {"seed": seed,
+                "metrics": {key: value for key, value in per_lp[1].items() if key != "records"},
+                "sink_metrics": {key: value for key, value in per_lp[2].items() if key != "records"}}
 
     if workers == 1:
         runs = [run_once(seed) for seed in seeds]
@@ -78,13 +72,20 @@ def run_experiment(config: dict) -> dict:
             "dispatcher": dispatcher,
             "queue": queue,
             "bucket_width": bucket_width,
-            **({"capacity": capacity} if model == "mm1k" else {}),
+            **model_parameters,
         },
         "runs": runs,
         "theory": theory,
         "summary": {
             metric: summarize([run["metrics"][metric] for run in runs if run["metrics"][metric] is not None])
             for metric in theory
+        },
+        "summary_notes": {
+            metric: {"missing_replications": sum(run["metrics"][metric] is None for run in runs),
+                     "status": ("undefined" if reference is None else
+                                "insufficient_data" if any(run["metrics"][metric] is None for run in runs)
+                                else "ok")}
+            for metric, reference in theory.items()
         },
     }
 
@@ -101,6 +102,7 @@ def main() -> None:
             raise ValueError("config must be a JSON object")
         result = json.dumps(run_experiment(config), indent=2, allow_nan=False)
         if args.output:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(result + "\n", encoding="utf-8")
         else:
             print(result)

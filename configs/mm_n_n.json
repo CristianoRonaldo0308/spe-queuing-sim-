@@ -1,0 +1,11 @@
+{
+  "model": "mm_n_n",
+  "lam": 4,
+  "mu": 2,
+  "n": 3,
+  "end_time": 2000,
+  "seeds": [
+    42
+  ],
+  "queue": "heap"
+}

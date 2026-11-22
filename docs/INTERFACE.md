@@ -4,26 +4,28 @@ Tài liệu này mô tả API đang được hiện thực trong `models/` và p
 DES core `bkitevsim`. Event, queue, dispatcher và clock thuộc core; mô hình chỉ
 kế thừa LP và gửi/nhận event qua API của framework.
 
-> **Trạng thái phối hợp:** phần Source, Job và single-server hiện đã có mã và
-> test. Các quy ước có thể ảnh hưởng tới mạng hàng đợi hoặc async completion
-> được đánh dấu **Cần Dev 3/4 xác nhận** ở mục 7.
+> **Trạng thái phối hợp:** Source, Job và các mô hình single/multi-server đã
+> được tích hợp. Async completion, warm-up và mạng định tuyến tổng quát vẫn
+> cần Dev 4 và nhóm thống nhất thêm.
 
 ## 1. Các lớp mô hình đã có
 
 ```python
-from models import Job, MM1, MM1K, Source
+from models import Job, MM1, MM1K, MMInfinity, MMNN, MMC, MMCK, Source, Sink
 ```
 
 | Thành phần | Vai trò |
 |---|---|
 | `Job` | Record bất biến: `job_id: str`, `created_at: float`, `data: Any`. |
 | `Source` | Sinh interarrival mũ theo `lam`, phát `ARRIVAL` tới LP đích. |
+| `Sink` | Nhận `ARRIVAL(Job)`, lưu completion và response time tính từ `Job.created_at`. |
 | `MM1` | Một server FIFO, sức chứa không giới hạn (`K = inf`). |
 | `MM1K` | Một server FIFO, sức chứa tổng hữu hạn `K`. `K` gồm job đang phục vụ. |
-| `Station` / `Server` | Logic dùng chung của single-server; nhận `K`, nhưng từ chối `c != 1`. |
+| `Station` / `Server` | Logic FIFO dùng chung với `c` server và tổng sức chứa `K`. |
+| `MMInfinity`, `MMNN`, `MMC`, `MMCK` | Preset lần lượt cho M/M/∞, M/M/n/n, M/M/c, M/M/c/K. |
 
-Các mô hình nhiều server (`M/M/∞`, `M/M/n/n`, `M/M/c`, `M/M/c/K`) thuộc
-phạm vi Dev 3, chưa được `Station` của Dev 2 hỗ trợ.
+`K` luôn gồm cả job đang phục vụ. Station có thể gửi Job đã hoàn tất sang
+`next_station` bằng event `ARRIVAL` cùng timestamp, phục vụ network tuyến tính.
 
 ## 2. Job, payload và event của Dev 2
 
@@ -80,7 +82,7 @@ khi tổng số job trong hệ thống đã bằng `K` được ghi ngay với `
 | `L`, `Lq` | Số job trung bình theo thời gian trong hệ thống/hàng chờ. |
 | `busy_server_area` | Tích phân số server bận theo thời gian; bằng busy-time với single-server. |
 | `mean_busy_servers` | Busy-server area chia cho thời gian mô phỏng. |
-| `U` | Busy-server area chia cho thời gian mô phỏng; single-server nên bằng busy-time / duration. |
+| `U` / `utilization` | Busy-server area / (c × duration); `None` nếu c vô hạn hoặc duration bằng 0. |
 | `records` | Bản sao các record theo job. |
 
 Các tích phân `L`, `Lq`, busy-server area tính từ thời điểm 0 đến `self.now`
@@ -138,18 +140,18 @@ giữ `created_at` gốc trong khi mỗi station ghi `arrival_time` cục bộ.
 
 ## 7. Cần Dev 3/4 xác nhận
 
-1. **Job identity/payload:** Dev 3 xác nhận dùng `Job` xuyên suốt network, cách
-   xử lý job quay lại cùng station và metadata `data`; Dev 4 xác nhận payload
-   nào cần gắn với Future/completion notification.
-2. **Event vocabulary:** hiện Dev 2 dùng `GENERATE`, `ARRIVAL`, `DEPARTURE`;
-   Dev 3/4 xác nhận có cần event `START_SERVICE`, `COMPLETION` hoặc `ROUTE` riêng
-   và priority tương ứng hay không.
-3. **Record khi qua nhiều station:** Dev 3 xác nhận record mỗi visit hay một
-   record tổng theo job; Dev 4 xác nhận schema đầu ra dùng cho CSV/JSON.
-4. **Warm-up:** Dev 4 xác nhận cách loại bỏ warm-up/reset bộ tích phân. Hiện
-   record và tích phân của Dev 2 tính từ đầu replication, chưa có warm-up.
-5. **Horizon khi event queue cạn:** Dev 4 xác nhận replication hữu hạn job nên
-   kết thúc khi hệ thống drain hay tiếp tục tính time-average đến `end_time`.
+Bản hiện thực Dev 3: `models.Station` sử dụng interface LP đồng bộ ở mục 2.
+Contract payload, thống kê, 4 preset và lệnh kiểm thử độc lập được mô tả tại
+[`DEV3_MULTISERVER.md`](DEV3_MULTISERVER.md). Payload `Job` được giữ nguyên khi
+chuyển sang LP tiếp theo; payload cũ không phải Job được bọc thành Job trước khi
+chuyển tiếp. Thời gian của từng lượt qua station được lưu riêng.
+Đây là contract của bản hiện thực hiện tại; các quyết định chung bên dưới vẫn cần nhóm thống nhất.
 
-Các mục này là điểm phối hợp interface; không ngăn việc dùng hai preset đơn
-server hiện có trong ví dụ và test của Dev 2.
+1. Mô hình hàng đợi viết bằng LP **đồng bộ** (đề xuất, đơn giản và nhanh) hay LP coroutine?
+   Phần "asynchronous" của đề thể hiện ở đâu: (a) mô hình message service dùng LP coroutine với
+   Future/timeout, và/hoặc (b) điều phối replication bằng asyncio.
+2. Đã xác nhận Dev 2/3: dùng `Job(job_id, created_at, data)` xuyên suốt các station;
+   Dev 4 cần xác nhận cách gắn Job với Future/completion notification.
+3. Warm-up: LP tự bỏ record có `t_arrive < warmup_time`, hay event `WARMUP_END`?
+4. Có cần thêm dispatcher thật sự song song không (câu Q2 hỏi giảng viên)?
+5. Giảng viên có đồng ý cho nhóm sửa framework không (đề xuất gửi kèm `CORE_CHANGES.md`)?

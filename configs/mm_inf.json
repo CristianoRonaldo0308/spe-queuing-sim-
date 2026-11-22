@@ -1,0 +1,10 @@
+{
+  "model": "mm_inf",
+  "lam": 4,
+  "mu": 2,
+  "end_time": 2000,
+  "seeds": [
+    42
+  ],
+  "queue": "heap"
+}

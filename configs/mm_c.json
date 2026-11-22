@@ -1,0 +1,11 @@
+{
+  "model": "mm_c",
+  "lam": 4,
+  "mu": 2,
+  "c": 3,
+  "end_time": 2000,
+  "seeds": [
+    42
+  ],
+  "queue": "heap"
+}

@@ -26,4 +26,11 @@ Config mặc định chạy một seed để kiểm tra từ cấu hình tới k
 
 `summary.<metric>.n` là số lần chạy có đủ dữ liệu cho chỉ số đó. CI cần ít nhất hai giá trị. CLI trả `null` cho CI nếu chỉ có một giá trị. Kết quả M/M/1 dựa trên các job đã hoàn thành và số liệu ví dụ không có giai đoạn warm-up, vì vậy đây là bài kiểm tra luồng tích hợp.
 
-Phần còn lại gồm warm-up, báo cáo thí nghiệm và tích hợp các model của Dev 3 khi API sẵn sàng.
+Dev 3 đã mở rộng CLI với `mm_inf`, `mm_n_n` (n), `mm_c` (c), `mm_c_k` (c, K),
+có config mẫu cùng tên trong configs/. Mọi cấu hình chạy Source → Station → Sink;
+`runs[].metrics` là thống kê station, `runs[].sink_metrics` là thống kê end-to-end.
+U của M/M/∞ không xác định và xuất null. `summary_notes` ghi số replication thiếu
+dữ liệu; summary giữ cách dùng các mẫu có dữ liệu của Dev 4.
+
+Phần còn lại gồm warm-up, báo cáo thí nghiệm và adapter nối Future với completion
+của Station. Demo async ở trên vẫn chạy độc lập với các mô hình hàng đợi.
