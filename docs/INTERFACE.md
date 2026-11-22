@@ -102,6 +102,12 @@ còn Future/completion notification dùng `BkSysCoEventLoop.create_future()` bê
 
 ## 6. Điểm cần chốt trong buổi họp
 
+Bản hiện thực Dev 3: `models.Station` sử dụng interface LP đồng bộ ở mục 2.
+Contract payload, thống kê, 4 preset và lệnh kiểm thử độc lập được mô tả tại
+[`DEV3_MULTISERVER.md`](DEV3_MULTISERVER.md). Payload ARRIVAL được giữ nguyên khi
+chuyển sang LP tiếp theo; thời gian của từng lượt qua station được lưu riêng.
+Đây là contract của bản hiện thực hiện tại; các quyết định chung bên dưới vẫn cần nhóm thống nhất.
+
 1. Mô hình hàng đợi viết bằng LP **đồng bộ** (đề xuất, đơn giản và nhanh) hay LP coroutine?
    Phần "asynchronous" của đề thể hiện ở đâu: (a) mô hình message service dùng LP coroutine với
    Future/timeout, và/hoặc (b) điều phối replication bằng asyncio.
