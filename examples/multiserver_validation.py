@@ -1,6 +1,6 @@
-"""Independent Dev 3 harness: python -m examples.multiserver_validation.
+"""Integrated Dev 3 harness: python -m examples.multiserver_validation.
 
-Uses demonstration traffic, not Dev 2's production models. Long runs start empty;
+Uses Dev 2's production Source and Job. Long runs start empty;
 the report retains startup bias and uses five independent seeds, with a Student-t
 95% interval for replication means (df=4). This is a baseline validation study.
 """
@@ -12,27 +12,11 @@ import math
 import statistics
 from pathlib import Path
 
-from bkitevsim.core import BkSysLogicalProcess, Simulation, SimulationOptions
-from models import Station
+from bkitevsim.core import Simulation, SimulationOptions
+from models import Source, Station
 
 CASES = {"mm_inf": (math.inf, math.inf), "mm_n_n": (2, 2),
          "mm_c": (2, math.inf), "mm_c_k": (2, 5)}
-
-
-class DemoSource(BkSysLogicalProcess):
-    """Poisson input with integer payloads and a dedicated random stream."""
-
-    def __init__(self, lp_id, lam, rng):
-        super().__init__(lp_id)
-        self.lam, self.rng, self.generated = lam, rng, 0
-
-    def initialize(self):
-        self.schedule(self.rng.expovariate(self.lam), "GENERATE")
-
-    def handle_event(self, event):
-        self.generated += 1
-        self.schedule(0, "ARRIVAL", receiver_id=1, payload=self.generated, priority=1)
-        self.schedule(self.rng.expovariate(self.lam), "GENERATE")
 
 
 def theory(lam: float, mu: float, c: int | float, K: int | float) -> dict:
@@ -68,11 +52,32 @@ def run_case(c, K, seed=1, duration=20_000, dispatcher="sequential", queue="heap
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError("duration must be finite and positive")
     sim = Simulation(SimulationOptions(end_time=duration, seed=seed, dispatcher=dispatcher, queue=queue),
-                     models={"source": DemoSource, "station": Station})
-    sim.create_lp(0, "source", lam=3, rng=sim.rng("arrival"))
+                     models={"source": Source, "station": Station})
+    sim.create_lp(0, "source", lam=3, target=1, rng=sim.rng("arrival"))
     station = sim.create_lp(1, "station", c=c, K=K, mu=2, rng=sim.rng("service"))
     sim.run()
     return station.get_statistics()
+
+
+def summarize_metric(values: list[float | None], reference: float) -> dict:
+    """Summarize five replications without replacing missing observations by zero.
+
+    Do not drop missing runs: conditioning on completion biases short-run means,
+    and the fixed Student-t critical value is valid only for five run means.
+    """
+    if len(values) != 5:
+        raise ValueError("the df=4 interval requires exactly five replications")
+    observed = sum(value is not None for value in values)
+    result = {"theory": reference, "mean": None, "ci95": None, "absolute_error": None,
+              "observed_replications": observed, "total_replications": len(values),
+              "status": "insufficient_data"}
+    if observed != len(values):
+        return result
+    mean = statistics.mean(values)
+    half = 2.776445105 * statistics.stdev(values) / math.sqrt(len(values))
+    result.update(mean=mean, ci95=[mean - half, mean + half],
+                  absolute_error=abs(mean - reference), status="ok")
+    return result
 
 
 def main() -> None:
@@ -80,6 +85,8 @@ def main() -> None:
     parser.add_argument("--duration", type=float, default=20_000)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if not math.isfinite(args.duration) or args.duration <= 0:
+        parser.error("--duration must be finite and positive")
     report = {"duration": args.duration, "seeds": [1, 2, 3, 4, 5],
               "warmup": 0, "ci": "Student-t 95%, df=4; five independent run means", "models": {}}
     for name, (c, K) in CASES.items():
@@ -88,14 +95,15 @@ def main() -> None:
         metrics = {}
         for metric, reference in expected.items():
             values = [run[metric] for run in runs]
-            mean = statistics.mean(values)
-            half = 2.776445105 * statistics.stdev(values) / math.sqrt(len(values))
-            metrics[metric] = {"theory": reference, "mean": mean,
-                               "ci95": [mean - half, mean + half], "absolute_error": abs(mean - reference)}
+            metrics[metric] = summarize_metric(values, reference)
         report["models"][name] = metrics
         print(f"{name}: L={metrics['L']['mean']:.4f} (theory {expected['L']:.4f}); "
               f"Pblock={metrics['blocking_probability']['mean']:.4f} "
               f"(theory {expected['blocking_probability']:.4f})")
+        missing = [metric for metric, summary in metrics.items() if summary["status"] != "ok"]
+        if missing:
+            print(f"  Insufficient data for {', '.join(missing)}: a replication has no completions; "
+                  "increase --duration. Mean/CI are unavailable.")
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")

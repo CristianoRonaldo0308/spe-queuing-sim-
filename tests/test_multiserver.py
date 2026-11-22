@@ -1,11 +1,11 @@
-"""Dev 3 verification independent of production Source/Sink/Job."""
+"""Dev 3 deterministic verification and production Source/Job integration."""
 import math
 import random
 
 import pytest
 
 from bkitevsim.core import BkSysLogicalProcess, Simulation, SimulationOptions
-from models import Job, Station
+from models import MMC, MMCK, MMNN, Job, MMInfinity, Source, Station
 
 
 class TraceSource(BkSysLogicalProcess):
@@ -104,6 +104,7 @@ def test_horizon_includes_unfinished_jobs(engine):
     assert (stats["L"], stats["Lq"], stats["utilization"]) == (3, 1, 1)
     assert stats["number_in_system"] == 3
     assert stats["observation_time"] == 1
+    assert stats["W"] is None and stats["Wq"] is None
 
 
 @pytest.mark.parametrize(("c", "K"), [(0, 2), (True, 2), (2.5, 3), (2, True), (2, 1),
@@ -132,3 +133,27 @@ def test_presets():
                               (Station.mmc(1, 3, 1, rng), (3, math.inf)),
                               (Station.mmck(1, 3, 5, 1, rng), (3, 5))]:
         assert (station.c, station.K) == expected
+
+
+@pytest.mark.parametrize(("model", "parameters", "blocked", "completed", "wait"), [
+    (MMInfinity, {}, 0, 5, 0), (MMNN, {"n": 2}, 3, 2, 0),
+    (MMC, {"c": 2}, 0, 5, 0.8), (MMCK, {"c": 2, "K": 4}, 1, 4, 0.5),
+])
+def test_production_source_to_multiserver(engine, model, parameters, blocked, completed, wait):
+    dispatcher, queue = engine
+    sim = Simulation(SimulationOptions(end_time=10, dispatcher=dispatcher, queue=queue),
+                     models={"source": Source, "station": model, "sink": RecordingSink})
+    source = sim.create_lp(0, "source", lam=1, target=1, rng=sim.rng("arrival"),
+                           max_jobs=5, interarrival=lambda _: 0, job_data=lambda i: {"sequence": i})
+    station = sim.create_lp(1, "station", mu=1, rng=sim.rng("service"),
+                            service=lambda _: 1, next_station=2, **parameters)
+    sink = sim.create_lp(2, "sink")
+    sim.run()
+    stats = station.get_statistics()
+    assert source.generated == stats["arrivals"] == 5
+    assert (stats["blocked"], stats["completed"], stats["in_system"]) == (blocked, completed, 0)
+    assert stats["Wq"] == pytest.approx(wait)
+    assert stats["W"] == pytest.approx(wait + 1)
+    assert [job.job_id for _, job in sink.records] == [f"0:{i}" for i in range(1, completed + 1)]
+    assert all(job.created_at == 0 and job.data == {"sequence": i}
+               for i, (_, job) in enumerate(sink.records, 1))

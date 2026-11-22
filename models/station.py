@@ -38,7 +38,11 @@ def preset_parameters(name: str, **parameters: Any) -> dict[str, Any]:
         raise TypeError(f"unexpected parameter(s) for {name}: {', '.join(sorted(unexpected))}")
     if missing:
         raise ValueError(f"preset {name} requires {', '.join(sorted(missing))}")
+    for key, value in parameters.items():
+        Station._validate_count(key, value, allow_infinity=False)
     result.update({key: value for key, value in parameters.items() if key != "n"})
+    if result["K"] < result["c"]:
+        raise ValueError("K must be at least c (capacity includes jobs in service)")
     return result
 
 
@@ -79,15 +83,15 @@ class Station(BkSysLogicalProcess):
 
     @classmethod
     def erlang_loss(cls, lp_id: int, n: int, mu: float, rng, **kwargs: Any) -> Station:
-        return cls(lp_id, mu, rng, c=n, K=n, **kwargs)
+        return cls(lp_id, mu, rng, **preset_parameters("M/M/n/n", n=n), **kwargs)
 
     @classmethod
     def mmc(cls, lp_id: int, c: int, mu: float, rng, **kwargs: Any) -> Station:
-        return cls(lp_id, mu, rng, c=c, K=INFINITY, **kwargs)
+        return cls(lp_id, mu, rng, **preset_parameters("M/M/c", c=c), **kwargs)
 
     @classmethod
     def mmck(cls, lp_id: int, c: int, K: int, mu: float, rng, **kwargs: Any) -> Station:
-        return cls(lp_id, mu, rng, c=c, K=K, **kwargs)
+        return cls(lp_id, mu, rng, **preset_parameters("M/M/c/K", c=c, K=K), **kwargs)
 
     def initialize(self) -> None:
         pass
@@ -215,7 +219,7 @@ class MM1(Station):
 
 class MM1K(Station):
     def __init__(self, lp_id: int, mu: float, rng, K: int, service=None, **kwargs: Any) -> None:
-        super().__init__(lp_id, mu, rng, c=1, K=K, service=service, **kwargs)
+        super().__init__(lp_id, mu, rng, **preset_parameters("M/M/1/K", K=K), service=service, **kwargs)
 
 
 class MMInfinity(Station):
@@ -225,17 +229,17 @@ class MMInfinity(Station):
 
 class MMNN(Station):
     def __init__(self, lp_id: int, mu: float, rng, n: int, service=None, **kwargs: Any) -> None:
-        super().__init__(lp_id, mu, rng, c=n, K=n, service=service, **kwargs)
+        super().__init__(lp_id, mu, rng, **preset_parameters("M/M/n/n", n=n), service=service, **kwargs)
 
 
 class MMC(Station):
     def __init__(self, lp_id: int, mu: float, rng, c: int, service=None, **kwargs: Any) -> None:
-        super().__init__(lp_id, mu, rng, c=c, K=INFINITY, service=service, **kwargs)
+        super().__init__(lp_id, mu, rng, **preset_parameters("M/M/c", c=c), service=service, **kwargs)
 
 
 class MMCK(Station):
     def __init__(self, lp_id: int, mu: float, rng, c: int, K: int, service=None, **kwargs: Any) -> None:
-        super().__init__(lp_id, mu, rng, c=c, K=K, service=service, **kwargs)
+        super().__init__(lp_id, mu, rng, **preset_parameters("M/M/c/K", c=c, K=K), service=service, **kwargs)
 
 
 Server = Station

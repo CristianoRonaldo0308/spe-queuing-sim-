@@ -81,7 +81,7 @@ khi tổng số job trong hệ thống đã bằng `K` được ghi ngay với `
 | `L`, `Lq` | Số job trung bình theo thời gian trong hệ thống/hàng chờ. |
 | `busy_server_area` | Tích phân số server bận theo thời gian; bằng busy-time với single-server. |
 | `mean_busy_servers` | Busy-server area chia cho thời gian mô phỏng. |
-| `U` | Busy-server area chia cho thời gian mô phỏng; single-server nên bằng busy-time / duration. |
+| `U` / `utilization` | Busy-server area / (c × duration); `None` nếu c vô hạn hoặc duration bằng 0. |
 | `records` | Bản sao các record theo job. |
 
 Các tích phân `L`, `Lq`, busy-server area tính từ thời điểm 0 đến `self.now`
@@ -141,14 +141,16 @@ giữ `created_at` gốc trong khi mỗi station ghi `arrival_time` cục bộ.
 
 Bản hiện thực Dev 3: `models.Station` sử dụng interface LP đồng bộ ở mục 2.
 Contract payload, thống kê, 4 preset và lệnh kiểm thử độc lập được mô tả tại
-[`DEV3_MULTISERVER.md`](DEV3_MULTISERVER.md). Payload ARRIVAL được giữ nguyên khi
-chuyển sang LP tiếp theo; thời gian của từng lượt qua station được lưu riêng.
+[`DEV3_MULTISERVER.md`](DEV3_MULTISERVER.md). Payload `Job` được giữ nguyên khi
+chuyển sang LP tiếp theo; payload cũ không phải Job được bọc thành Job trước khi
+chuyển tiếp. Thời gian của từng lượt qua station được lưu riêng.
 Đây là contract của bản hiện thực hiện tại; các quyết định chung bên dưới vẫn cần nhóm thống nhất.
 
 1. Mô hình hàng đợi viết bằng LP **đồng bộ** (đề xuất, đơn giản và nhanh) hay LP coroutine?
    Phần "asynchronous" của đề thể hiện ở đâu: (a) mô hình message service dùng LP coroutine với
    Future/timeout, và/hoặc (b) điều phối replication bằng asyncio.
-2. Payload: chỉ job id hay object `Job(id, t_arrive, ...)` (Dev 2 định nghĩa trong `models/`)?
+2. Đã xác nhận Dev 2/3: dùng `Job(job_id, created_at, data)` xuyên suốt các station;
+   Dev 4 cần xác nhận cách gắn Job với Future/completion notification.
 3. Warm-up: LP tự bỏ record có `t_arrive < warmup_time`, hay event `WARMUP_END`?
 4. Có cần thêm dispatcher thật sự song song không (câu Q2 hỏi giảng viên)?
 5. Giảng viên có đồng ý cho nhóm sửa framework không (đề xuất gửi kèm `CORE_CHANGES.md`)?
