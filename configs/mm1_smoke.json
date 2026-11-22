@@ -1,0 +1,9 @@
+{
+  "model": "mm1_smoke",
+  "lam": 5.0,
+  "mu": 10.0,
+  "end_time": 2000.0,
+  "seeds": [42],
+  "dispatcher": "sequential",
+  "queue": "ladder"
+}

@@ -7,9 +7,9 @@
 | models: Source, M/M/1, M/M/1/K | Dev 2 | FR-06–08, 14 | ✅ Xong phần single-server – có Job, record/thống kê, 2 ví dụ đối chiếu lý thuyết và 6 test mô hình |
 | models: Sink + multi-server presets | Dev 3 (phối hợp Dev 2) | FR-07–09, 14 | ⬜ Chưa bắt đầu; thống nhất interface với Dev 2/4 trước khi tích hợp |
 | models: queuing network | Dev 3 | FR-19 | ⬜ Chờ giảng viên xác nhận phạm vi |
-| async_layer | Dev 4 | FR-10–12 | ⬜ Chưa bắt đầu (nền: BkSysCoEventLoop đã sửa, timeout theo thời gian ảo) |
-| analysis: lý thuyết, replication, CI 95%, báo cáo | Dev 4 + Test 3 | FR-15, 17 | ⬜ Chưa bắt đầu |
-| CLI + configs | Dev 4 | FR-16, NFR-6 | ⬜ Chưa bắt đầu |
+| async_layer | Dev 4 | FR-10–12 | Có demo Future, deadline ảo và xử lý phản hồi trùng hoặc muộn. |
+| analysis: lý thuyết, replication, CI 95%, báo cáo | Dev 4 + Test 3 | FR-15, 17 | Đã nối chạy lặp và đối chiếu lý thuyết cho M/M/1, M/M/1/K. Warm-up và báo cáo thí nghiệm còn chờ. |
+| CLI + configs | Dev 4 | FR-16, NFR-6 | CLI JSON chạy được các model single-server của Dev 2. |
 | Test plan tổng thể, test cases liên nhóm | Test 1, 2, 3 | – | ⬜ Chưa bắt đầu (Dev 2 đã bổ sung 6 test riêng cho single-server; tham khảo docs/TRACEABILITY_CORE.md) |
 | Architecture & Class Diagram | Design 2 | – | 🟡 Có bản nháp phần core (docs/ARCHITECTURE.md) |
 
