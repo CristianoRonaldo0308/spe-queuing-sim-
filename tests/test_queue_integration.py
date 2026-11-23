@@ -93,3 +93,29 @@ def test_threaded_replications_match_sequential():
     config = {"model": "mm_c_k", "c": 3, "K": 6, "lam": 4, "mu": 2,
               "end_time": 100, "seeds": [1, 2, 3]}
     assert run_experiment(config) == run_experiment({**config, "workers": 2})
+
+
+def test_warmup_keeps_pending_jobs_and_clips_observation_window():
+    sim = Simulation(
+        SimulationOptions(end_time=8),
+        models={"source": Source, "station": Station, "sink": Sink},
+    )
+    intervals = iter([1, 2])
+    sim.create_lp(0, "source", lam=1, target=1, rng=None, max_jobs=2,
+                  interarrival=lambda _: next(intervals))
+    station = sim.create_lp(1, "station", mu=1, rng=None, service=lambda _: 4,
+                            next_station=2, warmup_time=4)
+    sink = sim.create_lp(2, "sink", warmup_time=4)
+    sim.run()
+    metrics = station.get_statistics()
+    assert metrics["observation_time"] == 4
+    assert metrics["arrivals"] == 0
+    assert metrics["departures"] == 1
+    assert metrics["in_system"] == 1
+    assert metrics["L"] == 1.25
+    assert metrics["Lq"] == 0.25
+    assert metrics["U"] == 1
+    assert metrics["W"] is None
+    assert sink.get_statistics()["completed"] == 1
+    assert sink.get_statistics()["throughput"] == 0.25
+    assert sink.get_statistics()["W"] is None

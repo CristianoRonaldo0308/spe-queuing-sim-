@@ -5,8 +5,8 @@ DES core `bkitevsim`. Event, queue, dispatcher và clock thuộc core; mô hình
 kế thừa LP và gửi/nhận event qua API của framework.
 
 > **Trạng thái phối hợp:** Source, Job và các mô hình single/multi-server đã
-> được tích hợp. Async completion, warm-up và mạng định tuyến tổng quát vẫn
-> cần Dev 4 và nhóm thống nhất thêm.
+> được tích hợp. Kịch bản coroutine dùng adapter Station; mạng định tuyến tổng quát
+> vẫn cần nhóm thống nhất phạm vi.
 
 ## 1. Các lớp mô hình đã có
 
@@ -85,11 +85,10 @@ khi tổng số job trong hệ thống đã bằng `K` được ghi ngay với `
 | `U` / `utilization` | Busy-server area / (c × duration); `None` nếu c vô hạn hoặc duration bằng 0. |
 | `records` | Bản sao các record theo job. |
 
-Các tích phân `L`, `Lq`, busy-server area tính từ thời điểm 0 đến `self.now`
-khi mô phỏng kết thúc. Nếu event queue cạn trước `end_time`, core có thể kết
-thúc tại thời điểm event cuối; muốn đo tới `end_time`, cần còn event tương lai
-để dispatcher tiến clock tới horizon. Warm-up/reset thống kê hiện chưa được
-tích hợp vào LP này.
+Các tích phân `L`, `Lq` và busy-server area tính từ `warmup_time` (mặc định 0)
+đến `self.now` khi mô phỏng kết thúc. Nếu event queue cạn trước `end_time`,
+core có thể kết thúc tại thời điểm event cuối. CLI dùng Source không giới hạn
+số job để duy trì cửa sổ đo. Xem [quy tắc warm-up](DEV4.md#quy-tắc-warm-up).
 
 ## 4. Cấu hình và chạy bằng Simulation
 
@@ -134,9 +133,10 @@ cho server. Các sampler này thay phân phối mặc định, chỉ dùng cho k
 
 ## 6. Async và network
 
-LP hàng đợi Dev 2 hiện là LP đồng bộ. Async scheduler/Future và lifecycle thuộc
-Dev 4; network/routing thuộc Dev 3. Khi nối nhiều server, payload `Job` có thể
-giữ `created_at` gốc trong khi mỗi station ghi `arrival_time` cục bộ.
+Kịch bản Dev 4 dùng `ReplyStation` để gửi phản hồi về LP đã gửi job. Client chờ
+Future qua `wait_for`. Deadline, hủy và lỗi giả lập đi qua cùng hàng sự kiện.
+Khi nối nhiều trạm, payload `Job` giữ `created_at` gốc trong khi mỗi station
+ghi `arrival_time` cục bộ.
 
 ## 7. Cần Dev 3/4 xác nhận
 
@@ -147,11 +147,5 @@ chuyển sang LP tiếp theo; payload cũ không phải Job được bọc thàn
 chuyển tiếp. Thời gian của từng lượt qua station được lưu riêng.
 Đây là contract của bản hiện thực hiện tại; các quyết định chung bên dưới vẫn cần nhóm thống nhất.
 
-1. Mô hình hàng đợi viết bằng LP **đồng bộ** (đề xuất, đơn giản và nhanh) hay LP coroutine?
-   Phần "asynchronous" của đề thể hiện ở đâu: (a) mô hình message service dùng LP coroutine với
-   Future/timeout, và/hoặc (b) điều phối replication bằng asyncio.
-2. Đã xác nhận Dev 2/3: dùng `Job(job_id, created_at, data)` xuyên suốt các station;
-   Dev 4 cần xác nhận cách gắn Job với Future/completion notification.
-3. Warm-up: LP tự bỏ record có `t_arrive < warmup_time`, hay event `WARMUP_END`?
-4. Có cần thêm dispatcher thật sự song song không (câu Q2 hỏi giảng viên)?
-5. Giảng viên có đồng ý cho nhóm sửa framework không (đề xuất gửi kèm `CORE_CHANGES.md`)?
+1. Có cần thêm dispatcher thật sự song song không (câu Q2 hỏi giảng viên)?
+2. Giảng viên có đồng ý cho nhóm sửa framework không (đề xuất gửi kèm `CORE_CHANGES.md`)?

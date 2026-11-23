@@ -1,36 +1,118 @@
-# Chạy và đọc phần Dev 4
+# Hướng dẫn chạy mô phỏng và thí nghiệm
 
-Chạy các lệnh sau từ thư mục gốc repo bằng Python 3.10 trở lên. Trên Windows có thể thay `python` bằng `.\.venv\Scripts\python.exe` nếu đã tạo môi trường riêng.
+## Hướng dẫn sử dụng
+
+Chạy từ thư mục gốc repo với Python 3.10 trở lên. Cài SciPy để tính khoảng tin cậy và pytest để chạy kiểm thử.
 
 ```powershell
-python -m async_layer.completion_demo
-python -m analysis configs/mm1_smoke.json
-python -m analysis configs/mm1k.json
-python -m analysis configs/mm1_smoke.json --output results.json
-python -m pytest tests/test_dev4.py -v
+python -m pip install scipy pytest
+python -m analysis configs/mm_c_k.json --output results/demo.json
+python -m pytest tests/test_queue_integration.py tests/test_dev4.py -v
 ```
 
-## Demo bất đồng bộ (FR-10–12)
+Bỏ `--output` để in JSON ra terminal. Chọn một trong sáu cấu hình mẫu. `lam` là tốc độ đến, `mu` là tốc độ phục vụ của mỗi server. Chúng dùng cùng một đơn vị thời gian.
 
-1. `run_demo()` tạo bộ lập lịch BkiTevSim và đăng ký hai thành phần mô phỏng, Client và Worker.
-2. `Client.coroutine_run()` tạo một Future cho mỗi yêu cầu, đặt lịch `REQUEST` cho Worker và `DEADLINE` cho chính Client. Client tạm dừng qua `wait_until(6.0)` để bộ lập lịch có thể giao các sự kiện trong ví dụ.
-3. `Worker.handle_event()` nhận yêu cầu và đặt lịch gửi `DONE` kèm mã yêu cầu. Việc đặt lịch này mô phỏng thời gian xử lý.
-4. `Client.handle_event()` lấy Future theo mã yêu cầu. `DONE` điền kết quả qua `set_result()`; `DEADLINE` ghi lỗi qua `set_exception()`. Xóa mục khỏi bảng chờ ngay khi xử lý để phản hồi trùng hoặc muộn được bỏ qua. Nếu hai sự kiện trùng mốc ảo, demo ưu tiên deadline.
-5. Khi đến cuối ví dụ, Client đọc hai Future đã hoàn tất. Tại `t=2` B thành công, tại `t=4` A hết hạn và tại `t=5` phản hồi muộn của A bị bỏ qua.
+| Mô hình | Config mẫu | Tham số riêng |
+|---|---|---|
+| M/M/1 | `mm1_smoke.json` | — |
+| M/M/1/K | `mm1k.json` | `capacity` |
+| M/M/∞ | `mm_inf.json` | — |
+| M/M/n/n | `mm_n_n.json` | `n` |
+| M/M/c | `mm_c.json` | `c` |
+| M/M/c/K | `mm_c_k.json` | `c`, `K` |
 
-## CLI, chạy lặp và thống kê (FR-15–17)
+`K` tính cả job đang được phục vụ. Với hàng đợi vô hạn có số server hữu hạn, phép đối chiếu trạng thái ổn định yêu cầu `lam < c * mu`.
 
-`analysis/__main__.py` đọc cấu hình JSON, tạo một `Simulation` mới cho mỗi seed với model M/M/1 hoặc M/M/1/K của Dev 2, rồi xuất kết quả mô phỏng và lý thuyết cho `W`, `Wq`, `L`, `Lq`, `U` và `P_block`. `analysis/replications.py` có hàm điều phối nhiều lần chạy độc lập và hàm tổng hợp mean, CI 95% Student t. Dùng `model: "mm1"` (hoặc tên cũ `"mm1_smoke"`) với `lam < mu`. Với `model: "mm1k"`, đặt `capacity` bằng sức chứa toàn hệ thống, tính cả job đang phục vụ.
+- `runs[].metrics` ghi số liệu Station của từng seed. `runs[].sink_metrics` ghi số job hoàn thành và thời gian đầu cuối tại Sink.
+- `theory` chứa giá trị tham chiếu ở trạng thái ổn định. `summary` chứa số lần chạy có dữ liệu, trung bình và CI 95% Student t. Một seed cho CI bằng `null`. M/M/∞ có `U` bằng `null` vì không có tổng số server hữu hạn.
+- Chạy `python -m async_layer.completion_demo` để xem năm Client gửi job đồng thời vào một Station. Mỗi Client chờ một Future do event loop tạo qua `wait_for`. Adapter gửi phản hồi khi Station hoàn tất hoặc từ chối job. Nhật ký cho thấy coroutine tiếp tục tại đúng thời điểm phản hồi hoặc deadline.
 
-Config mặc định chạy một seed để kiểm tra từ cấu hình tới kết quả. Để chạy nhiều lần, thêm các seed khác nhau vào `seeds`; ví dụ `[42, 43, 44]`. Cài SciPy để tính CI bằng `python -m pip install scipy`. Nếu muốn điều phối đồng thời qua các thread, đặt `workers` lớn hơn 1. `workers` mặc định là 1.
+| Job | Kết quả quan sát theo thời gian mô phỏng |
+|---|---|
+| A | Hết hạn tại t=4. Phản hồi hoàn tất tại t=5 bị bỏ qua. |
+| B | Station hoàn tất và Client tiếp tục tại t=2. Deadline tại t=3 bị bỏ qua. |
+| C | Yêu cầu chờ bị hủy tại t=1. Phản hồi hoàn tất tại t=3 bị bỏ qua. |
+| D | Lỗi giao tiếp giả lập được báo tại t=1. Phản hồi hoàn tất tại t=3 bị bỏ qua. |
+| E | Bị từ chối tại t=0 vì cả bốn server bận và hệ thống không có chỗ chờ. |
 
-`summary.<metric>.n` là số lần chạy có đủ dữ liệu cho chỉ số đó. CI cần ít nhất hai giá trị. CLI trả `null` cho CI nếu chỉ có một giá trị. Kết quả M/M/1 dựa trên các job đã hoàn thành và số liệu ví dụ không có giai đoạn warm-up, vì vậy đây là bài kiểm tra luồng tích hợp.
+Hủy và lỗi trong kịch bản kết thúc việc chờ của Client. Station vẫn xử lý job đã nhận. Deadline có ưu tiên cao hơn phản hồi nếu trùng thời điểm. Kịch bản này chạy trên event loop coroutine của BkiTevSim. CLI thí nghiệm dùng các mô hình hàng đợi và bộ điều phối được chọn trong JSON.
 
-Dev 3 đã mở rộng CLI với `mm_inf`, `mm_n_n` (n), `mm_c` (c), `mm_c_k` (c, K),
-có config mẫu cùng tên trong configs/. Mọi cấu hình chạy Source → Station → Sink;
-`runs[].metrics` là thống kê station, `runs[].sink_metrics` là thống kê end-to-end.
-U của M/M/∞ không xác định và xuất null. `summary_notes` ghi số replication thiếu
-dữ liệu; summary giữ cách dùng các mẫu có dữ liệu của Dev 4.
+### Kiến trúc luồng bất đồng bộ
 
-Phần còn lại gồm warm-up, báo cáo thí nghiệm và adapter nối Future với completion
-của Station. Demo async ở trên vẫn chạy độc lập với các mô hình hàng đợi.
+```mermaid
+classDiagram
+    BkSysCoLogicalProcess <|-- Client
+    BkSysCoLogicalProcess <|-- ReplyStation
+    Station <|-- ReplyStation
+    BkSysCoEventLoop o-- BkSysCoLogicalProcess : quản lý LP
+    Client ..> ReplyStation : ARRIVAL chứa Job
+    ReplyStation ..> Client : REPLY
+```
+
+Client gửi `ARRIVAL` rồi nhường quyền điều khiển tại `await`. Khi Station xử lý
+`DEPARTURE` hoặc hàng đợi đầy, adapter lập lịch `REPLY` cho Client tương ứng.
+Bộ lập lịch giao sự kiện và giải quyết Future ở timestamp của sự kiện đầu tiên
+đến Client. Client tiếp tục ngay tại mốc thời gian mô phỏng đó.
+
+| Hạng mục | Bằng chứng kiểm tra |
+|---|---|
+| Hoàn tất, timeout, hủy, lỗi liên lạc và từ chối khi đầy | `test_virtual_completion_deadline_and_ignored_replies` |
+| Deadline trùng thời điểm với completion | `test_deadline_wins_over_station_completion_at_the_same_time` |
+| Giữ job qua mốc warm-up và cắt đúng cửa sổ đo | `test_warmup_keeps_pending_jobs_and_clips_observation_window` |
+| Replication có nhiều worker tái lập kết quả theo seed | `test_threaded_replications_match_sequential` |
+| Khoảng tin cậy Student t | `test_student_t_interval` |
+
+## Mô tả thí nghiệm
+
+**Câu hỏi.** Với ba server, tăng sức chứa từ 6 lên 9 làm thay đổi tỉ lệ từ chối và thời gian chờ bao nhiêu?
+
+Giữ `lam=12`, `mu=5` trên mỗi server, `c=3` và cùng 10 seed cho mỗi cấu hình. Tải chào trên tổng công suất là 0,8. Mỗi lần chạy khởi tạo hàng đợi rỗng, bỏ 500 đơn vị đầu và đo đến thời điểm 5.500.
+
+```powershell
+python -m analysis configs/mm_c_k_experiment.json --output results/mmck_k6.json
+python -m analysis configs/mm_c_k_experiment_k9.json --output results/mmck_k9.json
+```
+
+So sánh `P_block`, `Wq` và throughput giữa hai cấu hình. Với từng chỉ số, ghi trung bình, CI 95% và giá trị lý thuyết để Test 3 đối chiếu. Hai cấu hình dùng cùng seed để so sánh theo cặp. CI của từng cấu hình dành cho trung bình của cấu hình đó.
+
+| K | Chỉ số | Trung bình | CI 95% | Lý thuyết |
+|---:|---|---:|---:|---:|
+| 6 | Tỉ lệ từ chối | 9,00% | [8,89%; 9,10%] | 9,02% |
+| 9 | Tỉ lệ từ chối | 3,91% | [3,79%; 4,02%] | 3,93% |
+| 6 | Thời gian chờ | 0,05818 | [0,05760; 0,05875] | 0,05833 |
+| 9 | Thời gian chờ | 0,10957 | [0,10805; 0,11109] | 0,10997 |
+| 6 | Throughput | 10,91474 | [10,90044; 10,92904] | 10,91787 |
+| 9 | Throughput | 11,52540 | [11,51633; 11,53447] | 11,52888 |
+
+Trong thí nghiệm này, tăng sức chứa giảm từ chối khoảng 5,09 điểm phần trăm, đồng thời thời gian chờ tăng khoảng 0,0514 đơn vị thời gian.
+Giá trị lý thuyết nằm trong cả sáu khoảng tin cậy ở bảng. Đây là đối chiếu
+định lượng với mô hình M/M/c/K ở trạng thái ổn định cho workload sinh theo
+phân phối mũ. Các khoảng tin cậy trong bảng ước lượng trung bình riêng của
+từng cấu hình. Chênh lệch nêu trên là hiệu hai trung bình quan sát.
+
+![So sánh ba chỉ số giữa hai mức sức chứa](mmck-capacity.svg)
+
+### Kiểm tra độ nhạy warm-up
+
+Giữ nguyên 10 seed và cửa sổ đo 5.000 đơn vị. Trong mỗi cấu hình, thử
+`(warmup_time, end_time)` bằng `(250, 5250)`, `(500, 5500)` và `(1000, 6000)`.
+Lệnh chạy giữ nguyên. Trong file JSON dùng để kiểm tra, chỉ đổi hai trường này.
+
+| K | Warm-up | Tỉ lệ từ chối | Thời gian chờ | Throughput |
+|---:|---:|---:|---:|---:|
+| 6 | 250 | 8,975% | 0,05812 | 10,91348 |
+| 6 | 500 | 8,998% | 0,05818 | 10,91474 |
+| 6 | 1000 | 9,019% | 0,05831 | 10,90932 |
+| 9 | 250 | 3,886% | 0,10907 | 11,52366 |
+| 9 | 500 | 3,907% | 0,10957 | 11,52540 |
+| 9 | 1000 | 3,915% | 0,10989 | 11,52148 |
+
+Trong mỗi cấu hình, trải rộng của tỉ lệ từ chối nhỏ hơn 0,05 điểm phần trăm
+và trải rộng của thời gian chờ nhỏ hơn 0,001 đơn vị. Cả ba mốc giữ cùng kết luận
+về sức chứa trong workload này, nên dùng mốc 500 cho bảng chính.
+
+### Quy tắc warm-up
+
+- `warmup_time` mặc định bằng 0. Khi bật, trạng thái hàng đợi tiếp tục qua mốc warm-up.
+- `L`, `Lq` và `U` dùng thời gian quan sát sau warm-up. `P_block` tính trên lượt đến trong cửa sổ đo. Throughput tính các lượt hoàn tất trong cửa sổ, kể cả job đã đến trước warm-up.
+- `W` và `Wq` của Station chỉ dùng job đến từ mốc warm-up trở đi và hoàn tất trước hoặc tại `end_time`. Sink dùng mốc tạo job cho `W` đầu cuối. Job còn trong hệ thống tại horizon có mặt trong số đếm cuối kỳ. Các trace nội bộ giữ đủ lịch sử để phục vụ kiểm tra.
