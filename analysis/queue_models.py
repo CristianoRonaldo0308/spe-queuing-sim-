@@ -20,14 +20,15 @@ def consume_model_parameters(model: str, config: dict) -> tuple[dict, dict]:
 
 
 def build_queue(*, capacities: dict, lam: float, mu: float, end_time: float, seed: int,
-                dispatcher: str, queue: str, bucket_width: float) -> Simulation:
+                dispatcher: str, queue: str, bucket_width: float, warmup_time: float = 0.0) -> Simulation:
     """Build Source -> Station -> Sink using independent named random streams."""
     sim = Simulation(SimulationOptions(end_time=end_time, seed=seed, dispatcher=dispatcher,
                                        queue=queue, bucket_width=bucket_width),
                      models={"source": Source, "station": Station, "sink": Sink})
     sim.create_lp(0, "source", lam=lam, target=1, rng=sim.rng("arrival"))
-    sim.create_lp(1, "station", mu=mu, rng=sim.rng("service"), next_station=2, **capacities)
-    sim.create_lp(2, "sink")
+    sim.create_lp(1, "station", mu=mu, rng=sim.rng("service"), next_station=2,
+                  warmup_time=warmup_time, **capacities)
+    sim.create_lp(2, "sink", warmup_time=warmup_time)
     return sim
 
 

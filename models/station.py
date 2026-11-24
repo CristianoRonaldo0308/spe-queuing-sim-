@@ -55,7 +55,7 @@ class Station(BkSysLogicalProcess):
 
     def __init__(self, lp_id: int, mu: float, rng, c: int | float = 1,
                  K: int | float = INFINITY, service: Callable[[Any], float] | None = None,
-                 next_station: int | None = None, **_: Any) -> None:
+                 next_station: int | None = None, warmup_time: float = 0.0, **_: Any) -> None:
         super().__init__(lp_id)
         self.c, self.K = self._validate_count("c", c, True), self._validate_count("K", K, True)
         if self.K < self.c:
@@ -68,6 +68,9 @@ class Station(BkSysLogicalProcess):
                                          or next_station < 0):
             raise ValueError("next_station must be a non-negative LP id or None")
         self.mu, self.rng, self.next_station, self._service = float(mu), rng, next_station, service
+        if type(warmup_time) not in (int, float) or not math.isfinite(warmup_time) or warmup_time < 0:
+            raise ValueError("warmup_time must be finite and non-negative")
+        self.warmup_time = warmup_time
         self.waiting: deque[tuple[Job, float, dict[str, Any]]] = deque()
         self.in_service: dict[str, tuple[Job, float, float, dict[str, Any]]] = {}
         self.records: list[dict[str, Any]] = []
@@ -163,9 +166,9 @@ class Station(BkSysLogicalProcess):
         return float(delay)
 
     def _advance_areas(self) -> None:
-        elapsed = self.now - self._last_stat_time
-        if elapsed < 0:
+        if self.now < self._last_stat_time:
             raise RuntimeError("station statistics cannot move backwards in virtual time")
+        elapsed = max(0.0, self.now - max(self._last_stat_time, self.warmup_time))
         self._area_L += self._population * elapsed
         self._area_Lq += len(self.waiting) * elapsed
         self._busy_server_area += len(self.in_service) * elapsed
@@ -177,16 +180,28 @@ class Station(BkSysLogicalProcess):
             self._finalized = True
 
     def get_statistics(self) -> dict[str, Any]:
-        duration = self.now
-        departed = [r for r in self.records if r["response_time"] is not None]
-        probability = self.blocked / self.arrivals if self.arrivals else 0.0
+        duration = max(0.0, self.now - self.warmup_time)
+        arrivals = self.arrivals
+        blocked = self.blocked
+        departures = self.departures
+        observed = self.records
+        if self.warmup_time:
+            observed = [r for r in self.records if r["arrival_time"] >= self.warmup_time]
+            arrivals = len(observed)
+            blocked = sum(r["outcome"] == "blocked" for r in observed)
+            departures = sum(
+                r["departure_time"] is not None and r["departure_time"] >= self.warmup_time
+                for r in self.records
+            )
+        departed = [r for r in observed if r["response_time"] is not None]
+        probability = blocked / arrivals if arrivals else 0.0
         utilization = self._busy_server_area / (self.c * duration) if duration and math.isfinite(self.c) else None
-        return {"arrivals": self.arrivals, "accepted": self.accepted, "admitted": self.accepted,
-                "blocked": self.blocked, "departures": self.departures, "completed": self.departures,
+        return {"arrivals": arrivals, "accepted": arrivals - blocked, "admitted": arrivals - blocked,
+                "blocked": blocked, "departures": departures, "completed": departures,
                 "in_system": self._population, "number_in_system": self._population,
                 "queue_length": len(self.waiting), "busy_servers": len(self.in_service),
                 "P_block": probability, "blocking_probability": probability,
-                "throughput": self.departures / duration if duration else 0.0,
+                "throughput": departures / duration if duration else 0.0,
                 "W": sum(r["response_time"] for r in departed) / len(departed) if departed else None,
                 "Wq": sum(r["waiting_time"] for r in departed) / len(departed) if departed else None,
                 "L": self._area_L / duration if duration else 0.0,

@@ -53,8 +53,10 @@ lý thuyết dừng. Mô hình hữu hạn cho phép quá tải. Cài `scipy` kh
 
 Mỗi lần chạy xuất `metrics` tại station và `sink_metrics` end-to-end.
 `U` của M/M/∞ là `null`. `summary_notes` báo chỉ số không xác định hoặc thiếu mẫu;
-summary dùng những replication có dữ liệu theo API Dev 4. Chưa loại warm-up.
-Demo Future hiện vẫn độc lập, chưa gắn completion của Station vào Future.
+summary dùng những replication có dữ liệu theo API Dev 4. Xem
+[hướng dẫn CLI và thí nghiệm warm-up](docs/DEV4.md).
+Chạy `python -m async_layer.completion_demo` để xem Client chờ phản hồi từ Station
+theo thời gian mô phỏng.
 
 ## Tài liệu
 - Viết mô hình mới: `docs/INTERFACE.md`, `docs/USER_MANUAL_CORE.md`

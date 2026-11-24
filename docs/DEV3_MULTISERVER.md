@@ -127,9 +127,8 @@ means are neither replaced by zero nor silently dropped; all five run means are
 required for the df=4 interval. Increase duration to obtain more observations.
 
 Source/Job integration and shared single/multi-server statistics are implemented.
-Remaining project-level coordination concerns Dev 4's async completion and warm-up
-interface, plus the scope of general network routing. These are separate from the
-four multi-server queue models implemented here.
+The coroutine scenario uses Dev 4's Station reply adapter. General network routing
+remains a project-level scope decision.
 
 ## Common CLI integration
 
@@ -143,4 +142,5 @@ Finite-buffer theory uses scaled log weights to avoid overflow; unbounded M/M/c
 uses Erlang B recursion to evaluate Erlang C. U is null for infinite servers.
 The CLI keeps Dev 4's available-sample summaries and exposes missing sample counts
 in summary_notes. This differs deliberately from the standalone five-run report,
-which requires five observed means. No warm-up removal is claimed by either path.
+which requires five observed means. The CLI optionally excludes warm-up as described
+in [DEV4.md](DEV4.md); the standalone harness measures from time zero.

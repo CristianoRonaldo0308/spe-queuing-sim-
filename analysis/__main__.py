@@ -18,6 +18,7 @@ def run_experiment(config: dict) -> dict:
     lam = config.pop("lam")
     mu = config.pop("mu")
     end_time = config.pop("end_time")
+    warmup_time = config.pop("warmup_time", 0.0)
     seeds = config.pop("seeds")
     workers = config.pop("workers", 1)
     dispatcher = config.pop("dispatcher", "sequential")
@@ -30,6 +31,8 @@ def run_experiment(config: dict) -> dict:
         raise ValueError("lam, mu, end_time and bucket_width must be finite numbers")
     if min(lam, mu, end_time, bucket_width) <= 0:
         raise ValueError("lam, mu, end_time and bucket_width must be positive")
+    if type(warmup_time) not in (int, float) or not 0 <= warmup_time < end_time:
+        raise ValueError("require 0 <= warmup_time < end_time")
     theory = stationary_metrics(lam, mu, **capacities)
     if not isinstance(seeds, list) or not seeds or any(type(seed) is not int for seed in seeds):
         raise ValueError("seeds must be a non-empty list of integers")
@@ -48,6 +51,7 @@ def run_experiment(config: dict) -> dict:
             lam=lam,
             mu=mu,
             end_time=end_time,
+            warmup_time=warmup_time,
             seed=seed,
             dispatcher=dispatcher,
             queue=queue,
@@ -69,6 +73,7 @@ def run_experiment(config: dict) -> dict:
             "lam": lam,
             "mu": mu,
             "end_time": end_time,
+            "warmup_time": warmup_time,
             "dispatcher": dispatcher,
             "queue": queue,
             "bucket_width": bucket_width,

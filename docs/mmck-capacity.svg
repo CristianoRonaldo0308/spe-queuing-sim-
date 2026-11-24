@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="278" viewBox="0 0 840 278" role="img" aria-labelledby="title desc">
+<title id="title">So sánh sức chứa K=6 và K=9</title>
+<desc id="desc">K=9 giảm tỷ lệ từ chối, tăng thời gian chờ và tăng throughput. Mỗi cấu hình có 10 lần chạy. Thanh sai số biểu thị khoảng tin cậy 95%, hình thoi biểu thị giá trị lý thuyết.</desc>
+<rect width="840" height="278" fill="white"/>
+<g font-family="Arial, sans-serif" font-size="13" fill="#172638">
+<text x="20" y="28" font-size="19" font-weight="bold">Ảnh hưởng của sức chứa trong M/M/c/K</text>
+<circle cx="25" cy="251" r="5" fill="#006fa5"/><text x="36" y="255">Trung bình mô phỏng</text>
+<path d="M215 251h20m-20-4v8m20-8v8" stroke="#172638"/><text x="245" y="255">CI 95%</text>
+<path d="m332 245 6 6-6 6-6-6z" fill="white" stroke="#a64b00"/><text x="347" y="255">Lý thuyết</text>
+<text x="20" y="65" font-weight="bold">Tỷ lệ từ chối (%)</text>
+<path d="M62.00 79v111" stroke="#d7dee5"/><text x="62.00" y="211" text-anchor="middle">0</text>
+<path d="M162.00 79v111" stroke="#d7dee5"/><text x="162.00" y="211" text-anchor="middle">5</text>
+<path d="M262.00 79v111" stroke="#d7dee5"/><text x="262.00" y="211" text-anchor="middle">10</text>
+<text x="20" y="113">K=6</text><path d="M239.89 97H244.04M239.89 92v10M244.04 92v10" stroke="#172638"/><circle cx="241.97" cy="109" r="5" fill="#006fa5"/><path d="m242.35 117 5 5-5 5-5-5z" fill="white" stroke="#a64b00"/>
+<text x="20" y="168">K=9</text><path d="M137.86 152H142.41M137.86 147v10M142.41 147v10" stroke="#172638"/><circle cx="140.13" cy="164" r="5" fill="#006fa5"/><path d="m140.52 172 5 5-5 5-5-5z" fill="white" stroke="#a64b00"/>
+<text x="295" y="65" font-weight="bold">Thời gian chờ trung bình</text>
+<path d="M337.00 79v111" stroke="#d7dee5"/><text x="337.00" y="211" text-anchor="middle">0</text>
+<path d="M437.00 79v111" stroke="#d7dee5"/><text x="437.00" y="211" text-anchor="middle">0,06</text>
+<path d="M537.00 79v111" stroke="#d7dee5"/><text x="537.00" y="211" text-anchor="middle">0,12</text>
+<text x="295" y="113">K=6</text><path d="M433.01 97H434.92M433.01 92v10M434.92 92v10" stroke="#172638"/><circle cx="433.96" cy="109" r="5" fill="#006fa5"/><path d="m434.22 117 5 5-5 5-5-5z" fill="white" stroke="#a64b00"/>
+<text x="295" y="168">K=9</text><path d="M517.09 152H522.15M517.09 147v10M522.15 147v10" stroke="#172638"/><circle cx="519.62" cy="164" r="5" fill="#006fa5"/><path d="m520.29 172 5 5-5 5-5-5z" fill="white" stroke="#a64b00"/>
+<text x="570" y="65" font-weight="bold">Throughput (job / đơn vị thời gian)</text>
+<path d="M612.00 79v111" stroke="#d7dee5"/><text x="612.00" y="211" text-anchor="middle">0</text>
+<path d="M712.00 79v111" stroke="#d7dee5"/><text x="712.00" y="211" text-anchor="middle">6</text>
+<path d="M812.00 79v111" stroke="#d7dee5"/><text x="812.00" y="211" text-anchor="middle">12</text>
+<text x="570" y="113">K=6</text><path d="M793.67 97H794.15M793.67 92v10M794.15 92v10" stroke="#172638"/><circle cx="793.91" cy="109" r="5" fill="#006fa5"/><path d="m793.96 117 5 5-5 5-5-5z" fill="white" stroke="#a64b00"/>
+<text x="570" y="168">K=9</text><path d="M803.94 152H804.24M803.94 147v10M804.24 147v10" stroke="#172638"/><circle cx="804.09" cy="164" r="5" fill="#006fa5"/><path d="m804.15 172 5 5-5 5-5-5z" fill="white" stroke="#a64b00"/>
+</g>
+</svg>

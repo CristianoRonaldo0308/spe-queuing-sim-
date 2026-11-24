@@ -4,22 +4,35 @@ import pytest
 
 from analysis.__main__ import run_experiment
 from analysis.replications import run_replications, summarize
-from async_layer.completion_demo import run_demo
+from async_layer.completion_demo import Client, ReplyStation, run_demo
+from bkitevsim.core import BkSysCoEventLoop
 
 
 def test_virtual_completion_deadline_and_ignored_replies():
     trace = run_demo()
-    assert trace == [
-        (0.0, "A", "submitted", None),
-        (0.0, "B", "submitted", None),
-        (2.0, "B", "completed", 42),
-        (2.5, "B", "ignored DONE", None),
-        (3.0, "B", "ignored DEADLINE", None),
-        (4.0, "A", "timed out", None),
-        (5.0, "A", "ignored DONE", None),
-        (6.0, "A", "timeout observed", None),
-        (6.0, "B", "result", 42),
-    ]
+    expected = {
+        "A": [(4, "timed out"), (5, "ignored completed")],
+        "B": [(2, "completed"), (3, "ignored deadline")],
+        "C": [(1, "cancelled"), (3, "ignored completed"), (6, "ignored deadline")],
+        "D": [(1, "communication error"), (3, "ignored completed"), (6, "ignored deadline")],
+        "E": [(0, "blocked"), (6, "ignored deadline")],
+    }
+    for job, outcomes in expected.items():
+        assert [(time, status) for time, key, status in trace if key == job] == [(0, "submitted"), *outcomes]
+
+
+def test_deadline_wins_over_station_completion_at_the_same_time():
+    loop = BkSysCoEventLoop(end_time=2)
+    trace = []
+    station = ReplyStation(0, mu=1, rng=None, service=lambda _: 1)
+    client = Client(1, "A", trace, station_id=0, deadline=1)
+    for lp in (station, client):
+        loop.register_lp(lp)
+        lp.set_event_loop(loop)
+    loop.run()
+
+    assert trace == [(0, "A", "submitted"), (1, "A", "ignored completed"), (1, "A", "timed out")]
+    assert station.departures == 1
 
 
 def test_replications_return_seed_order():
