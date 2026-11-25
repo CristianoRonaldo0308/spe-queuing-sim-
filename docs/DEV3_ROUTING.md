@@ -33,16 +33,19 @@ Job bị từ chối ở mô hình hữu hạn không được chuyển tiếp.
 
 ## Bàn giao cho Dev 4 — tích hợp CLI JSON
 
-- [ ] **Đọc cấu hình mạng.** Nhận λ đầu vào, μ của từng trạm, xác suất nhánh, seed,
+- [x] **Đọc cấu hình mạng.** Nhận λ đầu vào, μ của từng trạm, xác suất nhánh, seed,
   warm-up và thời điểm dừng. Bảng trên ghi thời gian phục vụ trung bình bằng giây;
   tham số `mu` truyền vào Station bằng nghịch đảo của giá trị đó.
-- [ ] **Dựng mạng cho từng replication.** Tạo Source, bốn Station và Sink theo ví dụ,
+- [x] **Dựng mạng cho từng replication.** Tạo Source, bốn Station và Sink theo ví dụ,
   ánh xạ tên trạm trong JSON sang ID nguyên, kiểm tra mọi đích đều tồn tại và cấp
   stream RNG riêng cho từng router. Giữ các cấu hình một trạm đang dùng.
-- [ ] **Xuất kết quả cho Test 3.** Với mỗi seed, xuất throughput và U theo trạm,
+- [x] **Xuất kết quả cho Test 3.** Với mỗi seed, xuất throughput và U theo trạm,
   throughput và W đầu cuối của Sink cùng cửa sổ đo. Kiểm tra tích hợp bằng cách
   chạy CLI với cùng seed, stream RNG và tham số như ví dụ, rồi đối chiếu các
   chỉ số với bảng kết quả bên dưới.
+
+Chạy `python -m analysis configs/four_node_network.json --output results/four_node_network.json`.
+Xem cấu trúc cấu hình và kết quả trong [hướng dẫn Dev 4](DEV4.md#mạng-bốn-trạm).
 
 ## Verification
 
@@ -70,4 +73,4 @@ phục vụ trung bình. Kết quả lần chạy:
 Sink nhận 3,9636 job/s (lý thuyết 4), W đầu cuối quan sát 1,4492 s.
 Đây là một replication. Test 3 có thể dùng ví dụ làm baseline để khảo sát
 warm-up, chạy nhiều seed độc lập và lập khoảng tin cậy cho từng chỉ số.
-CLI JSON chung của Dev 4 hiện phục vụ các mô hình một trạm.
+CLI JSON chạy mạng bốn trạm và xuất số liệu theo seed để dùng trong bước này.

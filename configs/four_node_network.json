@@ -1,0 +1,19 @@
+{
+  "model": "four_node_network",
+  "lam": 4,
+  "station_mu": {
+    "CPU": 25,
+    "Printer": 33.333333333333336,
+    "Disk": 16.666666666666668,
+    "IO": 20
+  },
+  "routes": {
+    "CPU": {"Printer": 0.5, "Disk": 0.5},
+    "Printer": {"CPU": 1},
+    "Disk": {"CPU": 0.6, "Sink": 0.4},
+    "IO": {"CPU": 1}
+  },
+  "warmup_time": 250,
+  "end_time": 2500,
+  "seeds": [42]
+}

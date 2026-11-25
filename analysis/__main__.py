@@ -1,4 +1,4 @@
-"""Run a single/multi-server queue experiment from JSON (FR-07, FR-16)."""
+"""Run a queue or four-station network experiment from JSON (FR-07, FR-16)."""
 
 import argparse
 import asyncio
@@ -6,17 +6,24 @@ import json
 import math
 from pathlib import Path
 
-from analysis.queue_models import build_queue, consume_model_parameters, stationary_metrics
+from analysis.network_models import build_four_node_network, network_metrics
+from analysis.queue_models import MODEL_PRESETS, build_queue, consume_model_parameters, stationary_metrics
 from analysis.replications import run_replications, summarize
+from bkitevsim.core import SimulationOptions
 
 
 def run_experiment(config: dict) -> dict:
-    """Compare queue replication metrics with steady-state theory."""
+    """Run independent replications of the requested model."""
     config = config.copy()
     model = config.pop("model", "mm1_smoke")
-    capacities, model_parameters = consume_model_parameters(model, config)
+    if model == "four_node_network":
+        model_parameters = {name: config.pop(name) for name in ("station_mu", "routes")}
+    elif isinstance(model, str) and model in MODEL_PRESETS:
+        capacities, model_parameters = consume_model_parameters(model, config)
+        model_parameters["mu"] = config.pop("mu")
+    else:
+        raise ValueError(f"model must be one of {', '.join(MODEL_PRESETS)}, four_node_network")
     lam = config.pop("lam")
-    mu = config.pop("mu")
     end_time = config.pop("end_time")
     warmup_time = config.pop("warmup_time", 0.0)
     seeds = config.pop("seeds")
@@ -26,14 +33,11 @@ def run_experiment(config: dict) -> dict:
     bucket_width = config.pop("bucket_width", 1.0)
     if config:
         raise ValueError(f"unknown configuration keys: {', '.join(sorted(config))}")
-    numeric = (lam, mu, end_time, bucket_width)
-    if any(type(value) not in (int, float) or not math.isfinite(value) for value in numeric):
-        raise ValueError("lam, mu, end_time and bucket_width must be finite numbers")
-    if min(lam, mu, end_time, bucket_width) <= 0:
-        raise ValueError("lam, mu, end_time and bucket_width must be positive")
+    for name, value in {"lam": lam, "end_time": end_time, "bucket_width": bucket_width}.items():
+        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+            raise ValueError(f"{name} must be finite and positive")
     if type(warmup_time) not in (int, float) or not 0 <= warmup_time < end_time:
         raise ValueError("require 0 <= warmup_time < end_time")
-    theory = stationary_metrics(lam, mu, **capacities)
     if not isinstance(seeds, list) or not seeds or any(type(seed) is not int for seed in seeds):
         raise ValueError("seeds must be a non-empty list of integers")
     if len(set(seeds)) != len(seeds):
@@ -45,17 +49,28 @@ def run_experiment(config: dict) -> dict:
     if queue not in ("ladder", "heap"):
         raise ValueError("queue must be ladder or heap")
 
+    options = {"end_time": end_time, "dispatcher": dispatcher, "queue": queue, "bucket_width": bucket_width}
+    parameters = {"lam": lam, "warmup_time": warmup_time, **options, **model_parameters}
+    if model != "four_node_network":
+        mu = model_parameters["mu"]
+        theory = stationary_metrics(lam, mu, **capacities)
+
     def run_once(seed: int) -> dict:
+        if model == "four_node_network":
+            sim = build_four_node_network(
+                SimulationOptions(seed=seed, **options),
+                lam=lam, warmup_time=warmup_time, **model_parameters,
+            )
+            sim.run()
+            return network_metrics(sim, seed, warmup_time)
+
         sim = build_queue(
             capacities=capacities,
             lam=lam,
             mu=mu,
-            end_time=end_time,
             warmup_time=warmup_time,
             seed=seed,
-            dispatcher=dispatcher,
-            queue=queue,
-            bucket_width=bucket_width,
+            **options,
         )
         sim.run()
         per_lp = sim.get_statistics()["lp_statistics"]
@@ -67,19 +82,11 @@ def run_experiment(config: dict) -> dict:
         runs = [run_once(seed) for seed in seeds]
     else:
         runs = asyncio.run(run_replications(run_once, seeds, workers))
+    result = {"model": model, "parameters": parameters, "runs": runs}
+    if model == "four_node_network":
+        return result
     return {
-        "model": model,
-        "parameters": {
-            "lam": lam,
-            "mu": mu,
-            "end_time": end_time,
-            "warmup_time": warmup_time,
-            "dispatcher": dispatcher,
-            "queue": queue,
-            "bucket_width": bucket_width,
-            **model_parameters,
-        },
-        "runs": runs,
+        **result,
         "theory": theory,
         "summary": {
             metric: summarize([run["metrics"][metric] for run in runs if run["metrics"][metric] is not None])

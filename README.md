@@ -19,8 +19,8 @@ bkitevsim/            DES core (framework của GV, đã sửa)                 
   queues/               LadderQueue, HeapEventQueue, PriorityQueue
 apps/, scenarios/     Ví dụ mẫu của giảng viên (giữ nguyên)
 models/               Job, Source, Sink, Station; 6 mô hình single/multi-server (Dev 2/3)
-async_layer/          Điều phối bất đồng bộ, replication song song, Future        [Dev 4]
-analysis/             Công thức giải tích, replication, CI 95%, biểu đồ           [Dev 4, Test 3]
+async_layer/          Client chờ Future và nhận phản hồi của Station
+analysis/             CLI JSON, dựng mô hình, điều phối replication và tính CI 95% cho mô hình một trạm
 configs/              Cấu hình thí nghiệm
 examples/             mm1_smoke (tích hợp M/M/1 chính thức), trace_dd1 (trace kiểm core)
 benchmarks/           bench_queue: LadderQueue vs heap
@@ -32,7 +32,7 @@ docs/                 CORE_CHANGES, INTERFACE, ARCHITECTURE, TRACEABILITY_CORE,
 ## Chạy nhanh (từ thư mục gốc repo)
 
 ```bash
-pip install pytest ruff
+pip install pytest ruff scipy
 python -m pytest                              # toàn bộ test
 python -m examples.mm1_smoke                  # M/M/1: W≈0.2, U≈0.5
 python -m examples.mm1k_smoke --capacity 20 --lam 18 --mu 10  # M/M/1/K
@@ -51,12 +51,16 @@ CLI giữ cấu hình `mm1_smoke`, `mm1`, `mm1k` (`capacity`) và thêm `mm_inf`
 lý thuyết dừng. Mô hình hữu hạn cho phép quá tải. Cài `scipy` khi dùng nhiều seed
 để tính CI 95%; đặt `workers > 1` để điều phối replication qua thread.
 
-Mỗi lần chạy xuất `metrics` tại station và `sink_metrics` end-to-end.
+Với sáu mô hình một trạm, mỗi lần chạy xuất `metrics` tại station và `sink_metrics` end-to-end.
 `U` của M/M/∞ là `null`. `summary_notes` báo chỉ số không xác định hoặc thiếu mẫu;
 summary dùng những replication có dữ liệu theo API Dev 4. Xem
 [hướng dẫn CLI và thí nghiệm warm-up](docs/DEV4.md).
 Chạy `python -m async_layer.completion_demo` để xem Client chờ phản hồi từ Station
 theo thời gian mô phỏng.
+
+Chạy mạng bốn trạm bằng `python -m analysis configs/four_node_network.json`.
+Kết quả từng seed có `station_metrics`, `sink_metrics` và `measurement_window`.
+Xem [bản kiểm toán Dev 4](docs/DEV4_SUMMARY.md) để đối chiếu mã, commit và kết quả chạy.
 
 ## Tài liệu
 - Viết mô hình mới: `docs/INTERFACE.md`, `docs/USER_MANUAL_CORE.md`
