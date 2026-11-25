@@ -9,6 +9,7 @@ from typing import Any
 from bkitevsim.core import BkSysLogicalProcess
 
 from .job import Job
+from .routing import StationRouter
 
 INFINITY = math.inf
 
@@ -55,7 +56,8 @@ class Station(BkSysLogicalProcess):
 
     def __init__(self, lp_id: int, mu: float, rng, c: int | float = 1,
                  K: int | float = INFINITY, service: Callable[[Any], float] | None = None,
-                 next_station: int | None = None, warmup_time: float = 0.0, **_: Any) -> None:
+                 next_station: int | None = None, warmup_time: float = 0.0,
+                 router: StationRouter | None = None, **_: Any) -> None:
         super().__init__(lp_id)
         self.c, self.K = self._validate_count("c", c, True), self._validate_count("K", K, True)
         if self.K < self.c:
@@ -68,6 +70,9 @@ class Station(BkSysLogicalProcess):
                                          or next_station < 0):
             raise ValueError("next_station must be a non-negative LP id or None")
         self.mu, self.rng, self.next_station, self._service = float(mu), rng, next_station, service
+        if router is not None and next_station is not None:
+            raise ValueError("configure either router or next_station")
+        self.router = router
         if type(warmup_time) not in (int, float) or not math.isfinite(warmup_time) or warmup_time < 0:
             raise ValueError("warmup_time must be finite and non-negative")
         self.warmup_time = warmup_time
@@ -142,8 +147,12 @@ class Station(BkSysLogicalProcess):
         self._population -= 1
         record.update(start_time=start, departure_time=self.now, waiting_time=start - arrival,
                       response_time=self.now - arrival, outcome="departed")
-        if self.next_station is not None:
-            self.schedule(0.0, "ARRIVAL", receiver_id=self.next_station, payload=active, priority=1)
+        target = self.next_station
+        if self.router is not None:
+            target = self.router.next_station()
+            record["routed_to"] = target
+        if target is not None:
+            self.schedule(0.0, "ARRIVAL", receiver_id=target, payload=active, priority=1)
         if self.waiting:
             next_job, next_arrival, next_record = self.waiting.popleft()
             self._start_service(next_job, next_arrival, next_record)

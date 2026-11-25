@@ -5,8 +5,7 @@ DES core `bkitevsim`. Event, queue, dispatcher và clock thuộc core; mô hình
 kế thừa LP và gửi/nhận event qua API của framework.
 
 > **Trạng thái phối hợp:** Source, Job và các mô hình single/multi-server đã
-> được tích hợp. Kịch bản coroutine dùng adapter Station; mạng định tuyến tổng quát
-> vẫn cần nhóm thống nhất phạm vi.
+> được tích hợp. Station hỗ trợ định tuyến theo xác suất. Xem [báo cáo mạng bốn trạm](DEV3_ROUTING.md).
 
 ## 1. Các lớp mô hình đã có
 
@@ -26,6 +25,8 @@ from models import Job, MM1, MM1K, MMInfinity, MMNN, MMC, MMCK, Source, Sink
 
 `K` luôn gồm cả job đang phục vụ. Station có thể gửi Job đã hoàn tất sang
 `next_station` bằng event `ARRIVAL` cùng timestamp, phục vụ network tuyến tính.
+Với nhiều đích, truyền `router=StationRouter({lp_id: probability, ...}, sim.rng("route:cpu"))`
+thay cho `next_station`. Mỗi lượt hoàn tất có trường `routed_to` khi dùng router.
 
 ## 2. Job, payload và event của Dev 2
 

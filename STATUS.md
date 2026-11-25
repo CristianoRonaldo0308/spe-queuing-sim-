@@ -8,11 +8,11 @@
 | CLI, replication, CI 95% | Dev 4 + Dev 3 | Hỗ trợ cả sáu loại mô hình; giữ cấu hình single-server cũ |
 | Async Future/deadline | Dev 4 | Đã nối Future với Station trong kịch bản Client–Station; có hoàn tất, timeout, hủy, lỗi và từ chối |
 | Warm-up, báo cáo thí nghiệm | Dev 4 + Test 3 | Đã chạy K=6/9 và kiểm tra ba mốc warm-up; bảng và biểu đồ trong docs/DEV4.md |
-| Network tổng quát | Nhóm | Chờ xác nhận phạm vi; hiện có next_station cố định |
+| Mạng I/O–CPU–Printer–Disk | Dev 3 | Đã có routing, trace hồi quy và [baseline chạy độc lập](docs/DEV3_ROUTING.md) |
 
 ## Phối hợp còn lại
 
 - Kịch bản coroutine dùng adapter Station; CLI thí nghiệm dùng Station theo dispatcher đã chọn.
 - CLI nhận warmup_time để loại giai đoạn khởi tạo khỏi thống kê.
 - CI dùng các replication có số liệu, summary_notes báo số replication thiếu.
-- Xác nhận phạm vi network và yêu cầu dispatcher song song với giảng viên.
+- Dev 4 có thể dùng StationRouter để cấu hình mạng qua CLI. Xác nhận yêu cầu dispatcher song song với giảng viên.
