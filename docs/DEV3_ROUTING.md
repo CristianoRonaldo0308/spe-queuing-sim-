@@ -11,7 +11,17 @@ thời gian phục vụ mũ và thời gian chuyển giữa hai trạm bằng 0.
 | Disk (3) | 0,06 | CPU 60%, Sink 40% |
 | I/O (4) | 0,05 | CPU 100% |
 
-## Hiện thực và bàn giao
+## Trước và sau khi sửa
+
+Trước commit `8a3b9b0`, mỗi Station chỉ chuyển job tới một `next_station` cố định hoặc
+kết thúc job tại trạm. Có thể nối các trạm theo tuyến, nhưng CPU và Disk chưa chọn được
+đích theo xác suất sau mỗi lượt phục vụ.
+
+Từ commit `8a3b9b0`, CPU và Disk dùng `StationRouter` để rẽ nhánh theo bảng trên.
+I/O và Printer dùng đích cố định là CPU. Dev 4 có thể chạy mạng hoàn chỉnh từ gốc repo
+bằng `python -m examples.four_node_network`. [Ví dụ dựng mạng](../examples/four_node_network.py)
+
+## API của Station
 
 Dev 4 có thể truyền `router=StationRouter({2: 0.5, 3: 0.5}, sim.rng("route:cpu"))` khi tạo CPU.
 Khóa là ID nguyên của LP đích đã đăng ký trong mô phỏng. Router kiểm tra miền xác suất
@@ -20,6 +30,19 @@ và phục vụ tại mỗi trạm. Trạm một đích dùng `next_station`. M�
 một ARRIVAL tới đích đã chọn, giữ nguyên Job. Mỗi lần quay lại CPU tạo record lượt ghé
 mới. Đếm trường `routed_to` trên các record hoàn tất để kiểm tra tỉ lệ rẽ nhánh.
 Job bị từ chối ở mô hình hữu hạn không được chuyển tiếp.
+
+## Bàn giao cho Dev 4 — tích hợp CLI JSON
+
+- [ ] **Đọc cấu hình mạng.** Nhận λ đầu vào, μ của từng trạm, xác suất nhánh, seed,
+  warm-up và thời điểm dừng. Bảng trên ghi thời gian phục vụ trung bình bằng giây;
+  tham số `mu` truyền vào Station bằng nghịch đảo của giá trị đó.
+- [ ] **Dựng mạng cho từng replication.** Tạo Source, bốn Station và Sink theo ví dụ,
+  ánh xạ tên trạm trong JSON sang ID nguyên, kiểm tra mọi đích đều tồn tại và cấp
+  stream RNG riêng cho từng router. Giữ các cấu hình một trạm đang dùng.
+- [ ] **Xuất kết quả cho Test 3.** Với mỗi seed, xuất throughput và U theo trạm,
+  throughput và W đầu cuối của Sink cùng cửa sổ đo. Kiểm tra tích hợp bằng cách
+  chạy CLI với cùng seed, stream RNG và tham số như ví dụ, rồi đối chiếu các
+  chỉ số với bảng kết quả bên dưới.
 
 ## Verification
 
