@@ -4,7 +4,7 @@ Phần hướng dẫn sử dụng DES core, thuộc User Manual chung của dự
 
 ## 1. Yêu cầu
 - Python 3.10 trở lên. Core chỉ dùng thư viện chuẩn.
-- Chạy test: `pip install pytest`. (Tùy chọn) `pip install ruff` để lint.
+- Pytest chạy các test core. Bộ test chung dùng thêm SciPy để kiểm tra CI 95% và Ruff để lint.
 
 ## 2. Cài đặt
 
@@ -13,7 +13,7 @@ git clone <repo-url>
 cd spe-queuing-sim
 python -m venv .venv
 # Windows: .venv\Scripts\activate     macOS/Linux: source .venv/bin/activate
-pip install pytest ruff
+pip install pytest ruff scipy
 ```
 
 **Mọi lệnh chạy từ thư mục gốc repo** (để Python tìm thấy `bkitevsim`, `examples`…).

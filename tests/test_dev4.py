@@ -1,4 +1,6 @@
 import asyncio
+import json
+from pathlib import Path
 
 import pytest
 
@@ -73,3 +75,39 @@ def test_mm1k_configuration_supports_overload_and_reports_blocking():
     assert metrics["P_block"] > 0
     assert result["theory"]["P_block"] == pytest.approx(2 / 3)
     assert result["summary"]["P_block"]["mean"] == metrics["P_block"]
+
+
+def test_four_node_network_matches_dev3_baseline():
+    config = json.loads(Path("configs/four_node_network.json").read_text(encoding="utf-8"))
+    run, = run_experiment(config)["runs"]
+    assert run["seed"] == 42
+    assert run["measurement_window"] == {"start_time": 250, "duration": 2250}
+    expected = {"CPU": (19.6871, 0.7916), "Printer": (9.8387, 0.2942),
+                "Disk": (9.8484, 0.5910), "IO": (3.9618, 0.2017)}
+    for name, (throughput, utilization) in expected.items():
+        assert run["station_metrics"][name] == pytest.approx(
+            {"throughput": throughput, "U": utilization}, abs=0.00005,
+        )
+    assert run["sink_metrics"]["throughput"] == pytest.approx(3.9636, abs=0.00005)
+    assert run["sink_metrics"]["W"] == pytest.approx(1.4492, abs=0.00005)
+
+
+@pytest.mark.parametrize(("route", "error"), [
+    ({"Printer": 0.5, "Missing": 0.5}, "unknown destinations"),
+    ({"Printer": 0.5, "Disk": 0.4}, "must sum to one"),
+    ({"Printer": True}, r"must be in \[0, 1\]"),
+])
+def test_four_node_network_validates_routes(route, error):
+    config = json.loads(Path("configs/four_node_network.json").read_text(encoding="utf-8"))
+    config["routes"]["CPU"] = route
+    with pytest.raises(ValueError, match=error):
+        run_experiment(config)
+
+
+def test_four_node_network_starts_fresh_for_each_seed():
+    config = json.loads(Path("configs/four_node_network.json").read_text(encoding="utf-8"))
+    config.update(end_time=100, warmup_time=10, seeds=[17, 5])
+    runs = run_experiment(config)["runs"]
+    assert [run["seed"] for run in runs] == [17, 5]
+    for run in runs:
+        assert [run] == run_experiment({**config, "seeds": [run["seed"]]})["runs"]

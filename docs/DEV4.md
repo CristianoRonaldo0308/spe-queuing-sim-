@@ -37,6 +37,27 @@ Bỏ `--output` để in JSON ra terminal. Chọn một trong sáu cấu hình m
 
 Hủy và lỗi trong kịch bản kết thúc việc chờ của Client. Station vẫn xử lý job đã nhận. Deadline có ưu tiên cao hơn phản hồi nếu trùng thời điểm. Kịch bản này chạy trên event loop coroutine của BkiTevSim. CLI thí nghiệm dùng các mô hình hàng đợi và bộ điều phối được chọn trong JSON.
 
+### Mạng bốn trạm
+
+```powershell
+python -m analysis configs/four_node_network.json --output results/four_node_network.json
+python -m examples.four_node_network
+```
+
+Cấu hình mẫu dùng seed 42, warm-up 250 s và kết thúc tại 2500 s để so với
+[baseline Dev 3](DEV3_ROUTING.md). Source đến `IO` với tốc độ `lam`.
+`station_mu` khai báo tốc độ phục vụ của từng trạm (job/s), bằng nghịch đảo
+thời gian phục vụ trung bình. Ví dụ CPU có thời gian trung bình 0,04 s nên
+`station_mu.CPU = 25`. Dùng tên `CPU`, `Printer`, `Disk`, `IO` và
+`Sink` trong `routes`. Mỗi hàng xác suất phải cộng thành 1.
+
+Thêm seed khác nhau vào `seeds` để chạy nhiều replication. Mỗi phần tử
+`runs` chứa `measurement_window` (mốc bắt đầu và độ dài cửa sổ đo),
+`station_metrics` (throughput và `U` từng trạm) và `sink_metrics`
+(throughput, `W` đầu cuối tính từ lúc Source tạo job và số job hoàn tất).
+Nếu chưa có mẫu hợp lệ để tính `W`, JSON ghi `null`. Test 3 có thể dùng
+số liệu theo seed này để tính khoảng tin cậy của mạng.
+
 ### Kiến trúc luồng bất đồng bộ
 
 ```mermaid

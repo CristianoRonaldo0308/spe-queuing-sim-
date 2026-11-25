@@ -74,7 +74,8 @@ finite end_time. During execution, snapshots only extend to this LP's last event
 - arrivals = admitted + blocked; admitted = completed + number_in_system.
 - queue_length and busy_servers expose unfinished work at the stopping horizon.
 
-Metrics currently cover the entire run from time 0; no warm-up reset is implemented.
+The standalone validation harness measures from time 0. The shared CLI supports
+`warmup_time` and retains station state across the measurement boundary.
 W/Wq omit unfinished visits, while L/Lq include their occupancy up to the horizon.
 Therefore finite-run Little's Law comparisons have boundary error. Interpret them
 as approximate steady-state checks for sufficiently long stable runs. M/M/c with
